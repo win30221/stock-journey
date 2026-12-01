@@ -1771,7 +1771,15 @@ header.has-account > div:first-child { min-width: 0; }
 }
 
 /* Shared retirement inflation rate and per-item opt-out. */
-.budget-inflation-setting { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; }
+.budget-inflation-setting { display: grid; align-content: start; gap: 4px; }
+.budget-inflation-setting .budget-inflation-controls { margin-top: 8px; }
+/* Keep all three budget preferences on a single row when the desktop has room. */
+@media (min-width: 1121px) {
+  .budget-goal-settings .settings-preference-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 801px) and (max-width: 1120px) {
+  .budget-inflation-setting { grid-column: 1 / -1; }
+}
 .budget-inflation-copy { display: grid; gap: 4px; min-width: 0; }
 .budget-inflation-copy label { color: #526177; font-size: .75rem; font-weight: 750; }
 .budget-inflation-copy small { color: var(--muted); font-size: .75rem; line-height: 1.45; }
