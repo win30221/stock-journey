@@ -1771,11 +1771,15 @@ header.has-account > div:first-child { min-width: 0; }
 }
 
 /* Shared retirement inflation rate and per-item opt-out. */
-.budget-inflation-form { display: grid; gap: 5px; margin-top: 5px; }
-.budget-inflation-form > label { color: #526177; font-size: .75rem; font-weight: 700; }
-.budget-inflation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.budget-inflation-controls input { min-width: 0; width: 68px; min-height: 40px; padding: 6px 8px; border: 1px solid #cddbf0; border-radius: 8px; font-size: .95rem; }
-.budget-inflation-controls button { min-height: 40px; padding: 6px 10px; }
+.budget-inflation-setting { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; }
+.budget-inflation-copy { display: grid; gap: 4px; min-width: 0; }
+.budget-inflation-copy label { color: #526177; font-size: .75rem; font-weight: 750; }
+.budget-inflation-copy small { color: var(--muted); font-size: .75rem; line-height: 1.45; }
+.budget-inflation-controls { display: flex; align-items: center; gap: 6px; }
+.budget-inflation-controls .number-stepper { width: min(170px, 100%); }
+.budget-inflation-controls input { min-width: 0; width: 80px; min-height: 44px; padding: 8px 10px; color: var(--ink); background: #fff; border: 1px solid #cddbf0; border-radius: 9px; font-size: 1rem; }
+.budget-inflation-controls .number-stepper input { width: 100%; }
+.budget-inflation-controls > span:last-child { color: var(--muted); font-size: .75rem; }
 .budget-inflation-toggle { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; font-size: .875rem; font-weight: 700; cursor: pointer; }
 .budget-inflation-toggle input { width: 18px; height: 18px; flex: 0 0 18px; margin: 2px 0 0; accent-color: var(--blue); }
 .budget-inflation-toggle small { display: block; margin-top: 3px; font-weight: 500; color: var(--subtle); }

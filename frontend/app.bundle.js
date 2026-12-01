@@ -3017,7 +3017,7 @@ function budgetItemCard(item, index, total) {
 
 function budgetGoalSettingsPanel(summary=budgetSummary(), plan=budgetPlan()) {
   const bufferRate=Number(plan?.bufferRateBps||0)/100, selectedIdeal=plan?.selectedTarget!=='NEEDS_ONLY';
-  return `<section class="panel budget-goal-settings" aria-labelledby="budget-goal-settings-title"><div class="panel-title"><div><p class="eyebrow">目標口徑</p><h2 id="budget-goal-settings-title">覆蓋率與安全緩衝</h2><p>決定總覽要比較的生活線，並為漏項與價格波動預留空間。</p></div></div><div class="settings-preference-grid"><label>覆蓋率比較基準<select id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select><small>目前基本需要 ${fmt(summary.needsAnnual/12)}；${selectedIdeal?'含品質想要與安全緩衝':'不含品質想要'}。</small></label><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div></div></section>`;
+  return `<section class="panel budget-goal-settings" aria-labelledby="budget-goal-settings-title"><div class="panel-title"><div><p class="eyebrow">目標口徑</p><h2 id="budget-goal-settings-title">覆蓋率、安全緩衝與通膨</h2><p>設定生活線、安全緩衝與年通膨率，調整退休生活費的計算基準。</p></div></div><div class="settings-preference-grid"><label>覆蓋率比較基準<select id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select><small>目前基本需要 ${fmt(summary.needsAnnual/12)}；${selectedIdeal?'含品質想要與安全緩衝':'不含品質想要'}。</small></label><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></section>`;
 }
 function budgetEditor() {
   const existing=budgetItems.find(item => item.id===budgetEditId);
@@ -3059,7 +3059,7 @@ function livingBudgetPage() {
   const undo=budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
   const listSection=(bucket,title,items)=>{const active=items.filter(item=>item.isActive!==false), monthly=active.reduce((sum,item)=>sum+currentAnnualBudget(item)/12,0), rows=items.map((item,index)=>budgetItemCard(item,index,items.length)).join('') || `<p class="budget-filter-empty">尚未有${title}項目。</p>`;return `<section class="budget-list-section" aria-labelledby="budget-list-${bucket}"><div class="budget-list-section-heading"><div><h3 id="budget-list-${bucket}">${title}</h3><p>${items.length} 項${active.length ? ` · 目前每月 ${fmt(monthly)}` : ''}</p></div><span>${bucket==='NEED'?'必要生活開支':'讓退休生活更有餘裕'}</span></div><div class="budget-items">${rows}</div></section>`;};
   const list = `<section class="panel budget-list"><div class="panel-title"><div><p class="eyebrow">明細</p><h2>生活支出項目</h2><p>${budgetReorderMode?'使用上下箭頭調整項目順序；完成後點「完成排序」。':'基本需要與品質想要會分開計算；可新增、編輯或調整項目順序。'}</p></div><div class="budget-list-actions"><button class="secondary budget-reorder-button" type="button" data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode?'完成排序':'調整順序'}</button><button class="primary budget-add-button" type="button" id="addBudgetItem" aria-expanded="${budgetEditorOpen}">＋ 新增項目</button></div></div><div class="budget-column-head" aria-hidden="true"><span>層級、分類與項目</span><span>每月需求／年預算</span><span>操作</span></div>${listSection('NEED','基本需要',needs)}${listSection('WANT','品質想要',wants)}</section>`;
-  return `<section class="budget-page ${budgetReorderMode?'is-reordering':''}">${contextualStepBanner('budget')}<section class="budget-hero"><div><p class="eyebrow">退休現金流</p><h2>我的退休生活預算</h2><p>先從最固定的生活支出開始，再逐步補上保險、醫療與耐用品汰換費用。</p></div></section>${undo}<section class="budget-summary-grid"><article><span>基本需要</span><strong>${fmt(summary.needsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.needsAnnual)}</small></article><article><span>品質想要</span><strong>${fmt(summary.wantsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.wantsAnnual)}</small></article><article><span>安全緩衝</span><strong>${plan?.bufferRateBps/100 || 0}%</strong><small>每月 ${fmt(summary.bufferAnnual/12)}</small></article><article class="budget-total"><span>目前月現金流目標</span><strong>${fmt(summary.targetMonthly)}</strong><small>依各項支出的通膨設定換算</small><form id="budgetInflationForm" class="budget-inflation-form"><label for="budgetInflationRate">年通膨率</label><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span><button type="submit" class="secondary" ${budgetEditorOpen?'disabled':''}>套用</button></div><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'與退休試算共用；0–10%。'}</small></form></article></section>${budgetGoalSettingsPanel(summary,plan)}${hasItems ? `${list}${budgetEditorOpen ? budgetEditor() : ''}` : `${budgetEmptyState()}${budgetEditorOpen ? budgetEditor() : ''}`}</section>`;
+  return `<section class="budget-page ${budgetReorderMode?'is-reordering':''}">${contextualStepBanner('budget')}<section class="budget-hero"><div><p class="eyebrow">退休現金流</p><h2>我的退休生活預算</h2><p>先從最固定的生活支出開始，再逐步補上保險、醫療與耐用品汰換費用。</p></div></section>${undo}<section class="budget-summary-grid"><article><span>基本需要</span><strong>${fmt(summary.needsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.needsAnnual)}</small></article><article><span>品質想要</span><strong>${fmt(summary.wantsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.wantsAnnual)}</small></article><article><span>安全緩衝</span><strong>${plan?.bufferRateBps/100 || 0}%</strong><small>每月 ${fmt(summary.bufferAnnual/12)}</small></article><article class="budget-total"><span>目前月現金流目標</span><strong>${fmt(summary.targetMonthly)}</strong><small>依各項支出的通膨設定換算</small></article></section>${budgetGoalSettingsPanel(summary,plan)}${hasItems ? `${list}${budgetEditorOpen ? budgetEditor() : ''}` : `${budgetEmptyState()}${budgetEditorOpen ? budgetEditor() : ''}`}</section>`;
 }
 function navIcon(id) {
   const paths={
@@ -3768,23 +3768,39 @@ function updateBudgetPreview() {
   const prompt=document.querySelector('#replacementSuggestion'), name=item.name, isDurable=item.category==='REPLACEMENT'||/(手機|平板|電腦|筆電|螢幕|家電|家具|車|裝修)/.test(name); if(prompt)prompt.hidden=mode||!isDurable;
 }
 async function saveBudgetItem(event) { event.preventDefault(); const form=event.currentTarget,item=budgetItemFromForm(form),errors=validateBudgetItem(item); if(errors.length){showBudgetErrors(form,errors);return;} const now=new Date().toISOString(), existing=budgetItems.find(row=>row.id===budgetEditId), amountBaseMonth=budgetItemBaseMonthForSave(item,existing), sortOrder=existing?.bucket===item.bucket ? existing.sortOrder : budgetItems.filter(row=>row.bucket===item.bucket).length, record={...existing,...item,amountBaseMonth,id:existing?.id||uid(),planId:budgetPlan()?.id||'default',isActive:existing?.isActive??true,sortOrder,createdAt:existing?.createdAt||now,updatedAt:now}; await budgetItemRepository.save(record); budgetEditId=null; budgetDraft=null; budgetEditorOpen=false; const onboardingCompleted=await load({ announceOnboardingCompletion:true }); if(!onboardingCompleted)toast(existing?'已儲存預算項目':'已新增預算項目'); }
-async function setBudgetInflationRate(event) {
-  event.preventDefault();
+async function setBudgetInflationRate(input) {
   if (budgetEditorOpen || budgetInflationSaving || dataMaintenance) return;
-  const input = event.currentTarget.querySelector('#budgetInflationRate');
   const rate = Number(input.value);
-  if (!input.value.trim() || !Number.isFinite(rate) || rate < 0 || rate > 10) throw Error('年通膨率請填寫 0 到 10%。');
+  if (!input.value.trim() || !Number.isFinite(rate) || rate < 0 || rate > 10) {
+    input.value = String(settings.retirementInflationRate);
+    throw Error('年通膨率請填寫 0 到 10%。');
+  }
+  if (rate === Number(settings.retirementInflationRate)) return;
+  const focused = document.activeElement;
+  const stepper = input.closest?.('.number-stepper');
+  const focusedControl = focused === input || stepper?.contains?.(focused);
+  const stepDirection = focused?.dataset?.numberStepDirection;
   budgetInflationSaving = true;
+  input.disabled = true;
   try {
     if ((await projectionAutosave.flush()) === false) throw Error('退休試算設定尚未儲存，請先重試。');
     if (dataMaintenance) return;
     await saveSettingsPatch({ retirementInflationRate:rate });
+  } catch (error) {
+    input.value = String(settings.retirementInflationRate);
+    throw error;
   } finally {
     budgetInflationSaving = false;
+    input.disabled = false;
   }
   if (page === 'budget' && !dataMaintenance) {
+    const restoreFocus = focusedControl && (document.activeElement === focused || document.activeElement === document.body);
     render();
-    document.querySelector('#budgetInflationRate')?.focus();
+    if (restoreFocus) {
+      const replacement = document.querySelector('#budgetInflationRate');
+      const next = stepDirection ? replacement?.closest('.number-stepper')?.querySelector(`[data-number-step-direction="${stepDirection}"]`) : replacement;
+      next?.focus({preventScroll:true});
+    }
     toast('已更新年通膨率');
   }
 }
@@ -3846,7 +3862,11 @@ async function restoreDeletedTransactions() {
 }
 function startBudgetItem() { openBudgetEditor(); }
 function bindBudgetPage() {
-  document.querySelector('#budgetInflationForm')?.addEventListener('submit',uiAction(setBudgetInflationRate,'無法儲存年通膨率'));
+  const inflationInput = document.querySelector('#budgetInflationRate');
+  inflationInput?.addEventListener('change',uiAction(event=>setBudgetInflationRate(event.currentTarget),'無法儲存年通膨率'));
+  inflationInput?.addEventListener('keydown',event=>{
+    if(event.key==='Enter'){event.preventDefault();inflationInput.blur();}
+  });
   document.querySelector('#budgetAdjustForInflation')?.addEventListener('change',updateBudgetPreview);
   document.querySelector('#startBudget')?.addEventListener('click',startBudgetItem);
   document.querySelector('#addBudgetItem')?.addEventListener('click',()=>openBudgetEditor());

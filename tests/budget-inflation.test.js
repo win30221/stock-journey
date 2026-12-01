@@ -50,11 +50,16 @@ test('budget UI defaults to opt-in, preserves fixed expenses and saves boolean v
 });
 test('budget rate is shared and can be saved without a birth date', async t => {
   const {run}=createAppFixture(t);
-  assert.match(run('livingBudgetPage()'),/id="budgetInflationRate"[^>]*value="2"/);
-  await run(`settingsRepository.save=async()=>{};setBudgetInflationRate({preventDefault(){},currentTarget:{querySelector(){return {value:'3.5'};}}})`);
+  const markup=run('livingBudgetPage()');
+  const summary=markup.match(/<section class="budget-summary-grid">[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(summary,/budgetInflationRate|<input|<button/);
+  assert.match(run('budgetGoalSettingsPanel()'),/id="budgetInflationRate"[^>]*value="2"/);
+  assert.doesNotMatch(markup,/budgetInflationForm|>套用<\/button>/);
+  await run(`settingsRepository.save=async()=>{};setBudgetInflationRate({value:'3.5'})`);
   assert.equal(run('settings.retirementInflationRate'),3.5);
   assert.match(run('livingBudgetPage()'),/id="budgetInflationRate"[^>]*value="3.5"/);
-  await run(`setBudgetInflationRate({preventDefault(){},currentTarget:{querySelector(){return {value:'0'};}}})`);
+  await run(`setBudgetInflationRate({value:'0'})`);
   assert.equal(run('settings.retirementInflationRate'),0);
-  await assert.rejects(run(`setBudgetInflationRate({preventDefault(){},currentTarget:{querySelector(){return {value:'11'};}}})`),/年通膨率/);
+  await assert.rejects(run(`setBudgetInflationRate({value:'11'})`),/年通膨率/);
+  assert.equal(run('settings.retirementInflationRate'),0);
 });
