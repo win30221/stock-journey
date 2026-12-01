@@ -42,4 +42,4 @@ git diff --check
 
 ## 連線版目錄
 
-本分支為 `codex/online-platform`，前端位於 `frontend/`，後端位於 `backend/`。根目錄 `functions/` 只保留 Pages 路由入口。後端僅能沿用純 domain／常數，不能匯入瀏覽器入口。雲端個人資料使用 D1 帳號快照與 revision 檢查，登入失效或衝突不可回退本機或無條件覆蓋。發布前依 docs/cloudflare-pages.md 設定正式分支、DB 與 GOOGLE_CLIENT_ID。
+本分支為 `main`，前端位於 `frontend/`，後端位於 `backend/`。根目錄 `functions/` 只保留 Pages 路由入口。後端僅能沿用純 domain／常數，不能匯入瀏覽器入口。雲端個人資料使用 D1 帳號快照與 revision 檢查，登入失效或衝突不可回退本機或無條件覆蓋。發布前依 docs/cloudflare-pages.md 設定正式分支、DB 與 GOOGLE_CLIENT_ID。

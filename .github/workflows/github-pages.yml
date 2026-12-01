@@ -2,7 +2,7 @@ name: Deploy local version to GitHub Pages
 
 on:
   push:
-    branches: [codex/online-platform]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

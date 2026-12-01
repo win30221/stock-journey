@@ -1,8 +1,8 @@
 # 連線版 Cloudflare 部署
 
-本文件適用 `codex/online-platform` 分支。`main` 保留既有本機版本；連線版的 Pages 正式部署分支為 `codex/online-platform`。
+兩種版本均從 `main` 發布。GitHub Pages 使用本機儲存，Cloudflare Pages 使用帳號儲存。
 
-正式網站統一使用 https://stock-journey.pages.dev/#overview ，Pages 專案名稱為 `stock-journey`。2026-11-10 已將原站的正式分支從 `main` 改為 `codex/online-platform`，沿用 GitHub 整合並啟用此分支的自動正式部署，其他分支的 Preview 自動部署已關閉。`main` 程式未合併或改寫。
+正式網站使用 https://stock-journey.pages.dev/#overview ，Pages 專案名稱為 `stock-journey`。
 
 正式環境沿用現有 D1 `stock-journey-online`（DB binding），Google Cloud 專案也保留 `stock-journey-online` 名稱；這些是既有資源名稱，不代表另開一個網站。Google Client ID 不變，授權 JavaScript origin 已由使用者改為 `https://stock-journey.pages.dev`，公開 Client ID 已設入原站正式環境；不使用 Client Secret。多餘的 `stock-journey-online` Pages 網站已移除；Cloudflare Pages 專案清單已核對只剩 `stock-journey`。D1 與 Google 專案保留。
 
@@ -33,7 +33,7 @@ Google Auth Platform 保留「測試」發布狀態。本版只使用 `openid`�
 
 ## 2. 建立 D1
 
-以下命令都在 repository 根目錄、`codex/online-platform` 分支執行。使用有 Cloudflare 權限的帳號：
+以下命令都在 repository 根目錄、`main` 分支執行。使用有 Cloudflare 權限的帳號：
 
 ```sh
 npx wrangler login
@@ -56,7 +56,7 @@ npx wrangler d1 execute DB --config backend/wrangler.d1.jsonc --remote --file ba
 | --- | --- |
 | Project name | `stock-journey` |
 | Repository | `win30221/stock-journey` |
-| Production branch | `codex/online-platform` |
+| Production branch | `main` |
 | Framework preset | None |
 | Root directory | 留空，使用 repository 根目錄 |
 | Build command | `node scripts/build-pages.cjs` |
@@ -65,14 +65,14 @@ npx wrangler d1 execute DB --config backend/wrangler.d1.jsonc --remote --file ba
 
 在 Pages Settings 的 Variables and Secrets 設定 `GOOGLE_CLIENT_ID`；在 Bindings 新增名為 `DB` 的 D1 binding，指向 `stock-journey-online`。設定完成後重新部署。這兩項都必須對應正式環境，不能只設 Preview。
 
-在 Builds 的分支控制中，正式部署分支設為 `codex/online-platform` 並啟用自動部署；Preview 自動部署設為 None。建置腳本另會拒絕 `CF_PAGES_BRANCH` 不是 `codex/online-platform` 的建置。Production branch 是控制台設定，單純建立本機 Git 分支不會自動改變它。
+在 Builds 的分支控制中，正式部署分支設為 `main` 並啟用自動部署；Preview 自動部署設為 None。建置腳本另會拒絕 `CF_PAGES_BRANCH` 不是 `main` 的建置。Production branch 是控制台設定，單純建立本機 Git 分支不會自動改變它。
 
 若使用手動 CLI 部署，須先確認目前分支，然後在根目錄執行：
 
 ```sh
-git switch codex/online-platform
+git switch main
 node scripts/build-pages.cjs
-npx wrangler pages deploy dist --project-name stock-journey --branch codex/online-platform
+npx wrangler pages deploy dist --project-name stock-journey --branch main
 ```
 
 不可使用控制台拖曳純靜態檔案方式部署這個連線版，因為本版需要 Pages Functions。也不要改用 Workers deploy 命令或變更原先獨立 Worker。

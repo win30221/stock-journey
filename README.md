@@ -1,6 +1,6 @@
 # 存股退休儀表板
 
-本分支 `codex/online-platform` 為 Google 登入與 D1 雲端儲存的連線版，沿用原生 JavaScript 前端。Pages 建置使用雲端模式；本機 HTML 仍以瀏覽器儲存交易、退休規劃與市場快取。直接開啟 `frontend/index.html` 即可使用；也可放到靜態網站主機。市場資料同步需要網路連線。
+`main` 同時提供 GitHub Pages 本機版及 Google 登入與 D1 雲端儲存的 Cloudflare 連線版，沿用原生 JavaScript 前端。Pages 建置使用雲端模式；本機 HTML 仍以瀏覽器儲存交易、退休規劃與市場快取。直接開啟 `frontend/index.html` 即可使用；也可放到靜態網站主機。市場資料同步需要網路連線。
 
 ## 開發與驗證
 
@@ -17,7 +17,7 @@ git diff --check
 
 ## Cloudflare Pages 部署
 
-正式網址統一為 [stock-journey.pages.dev](https://stock-journey.pages.dev/#overview)。既有 Pages 專案從 `codex/online-platform` 自動部署；其他分支不自動發布預覽。D1 沿用既有資料庫。
+正式網址統一為 [stock-journey.pages.dev](https://stock-journey.pages.dev/#overview)。既有 Pages 專案從 `main` 自動部署；其他分支不自動發布預覽。D1 沿用既有資料庫。
 
 執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布 HTML、CSS、最新 bundle 與頁面提供下載的公開範例 CSV，不複製其他個人檔案。建置會清空重建 `dist/`，請勿在其中存放資料。本機模式改為直接開啟 frontend/index.html。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
 
