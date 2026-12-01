@@ -1791,3 +1791,9 @@ header.has-account > div:first-child { min-width: 0; }
 .budget-inflation-toggle { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; font-size: .875rem; font-weight: 700; cursor: pointer; }
 .budget-inflation-toggle input { width: 18px; height: 18px; flex: 0 0 18px; margin: 2px 0 0; accent-color: var(--blue); }
 .budget-inflation-toggle small { display: block; margin-top: 3px; font-weight: 500; color: var(--subtle); }
+
+.budget-target-setting label { color: #526177; font-size: .75rem; font-weight: 750; }
+.budget-target-setting select { margin-top: 8px; }
+.projection-shared-rate { display: grid; align-content: start; justify-items: start; gap: 4px; color: #40536e; font-size: .875rem; }
+.projection-shared-rate strong { font-size: 1rem; color: var(--ink); }
+.projection-shared-rate button { color: var(--blue); }
