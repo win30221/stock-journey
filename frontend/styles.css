@@ -1794,6 +1794,79 @@ header.has-account > div:first-child { min-width: 0; }
 
 .budget-target-setting label { color: #526177; font-size: .75rem; font-weight: 750; }
 .budget-target-setting select { margin-top: 8px; }
-.projection-shared-rate { display: grid; align-content: start; justify-items: start; gap: 4px; color: #40536e; font-size: .875rem; }
-.projection-shared-rate strong { font-size: 1rem; color: var(--ink); }
-.projection-shared-rate button { color: var(--blue); }
+/* Keep the shared assumption readable alongside editable projection fields. */
+.projection-shared-rate {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 8px 12px;
+  background: #f5f8fc;
+  border-radius: 9px;
+  color: #40536e;
+  font-size: .875rem;
+}
+.projection-shared-rate strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.projection-shared-rate small { grid-column: 1 / 3; margin: 0; }
+.projection-shared-rate button {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  min-height: 40px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.projection-shared-rate button:hover { text-decoration: underline; }
+
+.budget-goal-settings .settings-preference-grid {
+  gap: 0;
+  padding: 0;
+  border: 1px solid #dce5ef;
+  border-radius: 12px;
+  background: #fafcfe;
+}
+.budget-goal-settings .buffer-setting {
+  padding: 14px 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.budget-goal-settings .buffer-setting + .buffer-setting { border-inline-start: 1px solid #dce5ef; }
+.budget-goal-settings .buffer-controls { gap: 4px; }
+.budget-goal-settings .buffer-controls > button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.budget-goal-settings .buffer-controls label { gap: 3px; }
+.budget-goal-settings .number-stepper {
+  grid-template-columns: 32px minmax(3ch, 1fr) 32px;
+  width: 114px;
+  gap: 0;
+  border: 1px solid #cddbf0;
+  border-radius: 8px;
+  background: #fff;
+}
+.budget-goal-settings .number-stepper input,
+.budget-goal-settings .number-stepper-button {
+  width: 100%;
+  min-height: 36px;
+  padding: 2px;
+  border: 0;
+  border-radius: 7px !important;
+  background: transparent;
+}
+.budget-goal-settings .number-stepper-button:hover { background: #e9f1fc; }
+.budget-target-setting select { min-height: 38px; padding-block: 5px; font-size: .875rem; }
+@media (max-width: 1120px) {
+  .budget-goal-settings .budget-inflation-setting { border-inline-start: 0 !important; border-top: 1px solid #dce5ef; }
+}
+@media (max-width: 800px) {
+  .budget-goal-settings .buffer-setting + .buffer-setting { border-inline-start: 0; border-top: 1px solid #dce5ef; }
+}
