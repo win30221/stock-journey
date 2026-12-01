@@ -1138,10 +1138,12 @@ td small { display: block; margin-top: 2px; color: var(--subtle); font-size: .75
 .projection-form-grid label.wide { grid-column: 1 / -1; }
 .projection-form-grid input { width: 100%; min-height: 44px; margin-top: 6px; padding: 8px 10px; color: var(--ink); background: #fbfdff; border: 1px solid #cfdced; border-radius: 8px; }
 .projection-form-grid .birth-month-input { width: min(268px, 100%); min-height: 40px; background: #fff; border-color: #c9d8ec; border-radius: 9px; font-size: .75rem; }
-.number-stepper { display: grid; grid-template-columns: 42px minmax(0,1fr) 42px; align-items: stretch; gap: 6px; min-width: 0; }
+.number-stepper { display: grid; grid-template-columns: 42px minmax(0,1fr) 42px; align-items: stretch; gap: 0; min-width: 0; border: 1px solid #cddbf0; border-radius: 8px; background: #fff; }
+.number-stepper:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
+.number-stepper:has(input[aria-invalid="true"]) { border-color: var(--red); }
 .number-stepper input { grid-column: 2; grid-row: 1; min-width: 0; width: 100%; margin: 0 !important; border-radius: 9px !important; appearance: textfield; -moz-appearance: textfield; font-variant-numeric: tabular-nums; text-align: center; }
 .number-stepper input::-webkit-inner-spin-button, .number-stepper input::-webkit-outer-spin-button { margin: 0; appearance: none; -webkit-appearance: none; }
-.number-stepper-button { min-height: 44px; padding: 0; color: #315b99; background: #f3f7ff; border: 1px solid #c7d9f3; border-radius: 9px; font-size: 1.08rem; font-weight: 700; line-height: 1; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: color .15s, background .15s, border-color .15s, box-shadow .15s; }
+.number-stepper-button { min-height: 44px; padding: 0; color: #315b99; background: transparent; border: 0; border-radius: 7px; font-size: 1.08rem; font-weight: 700; line-height: 1; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: color .15s, background .15s, border-color .15s, box-shadow .15s; }
 .number-stepper-button:first-of-type { grid-column: 1; grid-row: 1; }
 .number-stepper-button:last-of-type { grid-column: 3; grid-row: 1; }
 .number-stepper-button:hover { color: var(--blue-strong); background: #e5efff; border-color: #8eafe0; box-shadow: 0 2px 5px #2563eb1a; }
@@ -1848,21 +1850,17 @@ header.has-account > div:first-child { min-width: 0; }
 .budget-goal-settings .number-stepper {
   grid-template-columns: 32px minmax(3ch, 1fr) 32px;
   width: 114px;
-  gap: 0;
-  border: 1px solid #cddbf0;
-  border-radius: 8px;
-  background: #fff;
+}
+.number-stepper > input[type="number"] {
+  border: 0;
+  background: transparent;
 }
 .budget-goal-settings .number-stepper input,
 .budget-goal-settings .number-stepper-button {
   width: 100%;
   min-height: 36px;
   padding: 2px;
-  border: 0;
-  border-radius: 7px !important;
-  background: transparent;
 }
-.budget-goal-settings .number-stepper-button:hover { background: #e9f1fc; }
 .budget-target-setting select { min-height: 38px; padding-block: 5px; font-size: .875rem; }
 @media (max-width: 1120px) {
   .budget-goal-settings .budget-inflation-setting { border-inline-start: 0 !important; border-top: 1px solid #dce5ef; }
