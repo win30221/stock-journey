@@ -67,7 +67,7 @@ export function normaliseSettings(source, { asOfMonth, resetMarketSync = false }
     retirementOtherMonthlyIncome: normaliseProjectionSetting(saved.retirementOtherMonthlyIncome, 0, 0, 10000000),
     retirementMonthlyContribution: normaliseProjectionSetting(saved.retirementMonthlyContribution, 0, 0, 10000000),
     retirementAnnualReturnRate: normaliseProjectionSetting(saved.retirementAnnualReturnRate, defaults.retirementAnnualReturnRate, 0, 20),
-    retirementInflationRate: normaliseProjectionSetting(saved.retirementInflationRate, defaults.retirementInflationRate, 0, 10),
+    retirementInflationRate: normaliseProjectionSetting(saved.retirementInflationRate ?? defaults.retirementInflationRate, defaults.retirementInflationRate, 0, 10),
     retirementWithdrawalRate: saved.retirementSaleWithdrawalRateVersion === 1
       ? normaliseProjectionSetting(saved.retirementWithdrawalRate, 0, 0, 10) : 0,
     retirementSaleWithdrawalRateVersion: 1,

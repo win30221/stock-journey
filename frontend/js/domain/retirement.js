@@ -44,7 +44,8 @@ export function calculateBudgetSummaryAt(plan, items, { inflationRate = 0, asOfM
   const active = items.filter(item => item.isActive !== false).map(item => {
     const baseMonth = itemBaseMonth(item, fallbackBaseMonth);
     const elapsedYears = Math.max(0, monthsBetweenYearMonths(baseMonth, asOfMonth)) / 12;
-    return { ...item, adjustedAnnual:calculateAnnualBudget(item) * (1 + rate) ** elapsedYears, amountBaseMonth:baseMonth };
+    const inflationFactor = item.adjustForInflation === false ? 1 : (1 + rate) ** elapsedYears;
+    return { ...item, adjustedAnnual:calculateAnnualBudget(item) * inflationFactor, amountBaseMonth:baseMonth };
   });
   const needsAnnual = active.filter(item => item.bucket === 'NEED').reduce((total, item) => total + item.adjustedAnnual, 0);
   const wantsAnnual = active.filter(item => item.bucket === 'WANT').reduce((total, item) => total + item.adjustedAnnual, 0);

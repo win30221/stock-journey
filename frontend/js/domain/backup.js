@@ -78,6 +78,7 @@ export function validateBackupPayload(data, expectedSchemaVersion, acquisitionTy
     }
     if (item.note != null && String(item.note).length > 120) throw Error(`${prefix}備註過長`);
     if (item.amountBaseMonth != null && !isYearMonth(item.amountBaseMonth)) throw Error(`${prefix}金額基準月格式錯誤`);
+    if (item.adjustForInflation !== undefined && typeof item.adjustForInflation !== 'boolean') throw Error(`${prefix}通膨調整設定錯誤`);
   });
   return data;
 }
