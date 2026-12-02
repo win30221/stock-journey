@@ -116,6 +116,7 @@ export function createStockSearch({
     const help = document.querySelector('#transactionStockHelp');
     if (!input || !stock) return;
     input.value = stock.symbol;
+    input.dispatchEvent(new Event('change', { bubbles:true }));
     input.removeAttribute('aria-invalid');
     if (help) help.textContent = `已選擇 ${stock.name}（${stock.symbol}）`;
     closeStockSuggestions();

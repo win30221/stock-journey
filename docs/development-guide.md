@@ -75,7 +75,7 @@ flowchart TD
 - `domain/budget-items.js` 維護項目排序與幣值基準月。`components/budget-editor.js` 負責目前的 HTML，`components/form-drafts.js` 在記憶體保存本次操作的表單輸入。切頁或重新繪製時可還原，儲存、取消或成功替換資料時清除。
 - `domain/dividends.js` 處理盈餘與公積發放的現金、股票股利，以及各自的除權息日。舊版行情保留價格與分割資訊，下次同步重建股利。
 - `readBackupPayload` 由 JSON 還原與帳號 API 共用。舊預算缺少計畫 ID 時可配對至唯一計畫。指定不存在的計畫或含多份計畫時，載入會回報錯誤。
-- `app/import-transactions.js` 接受檔案讀取、資料庫與確認函式。重複檔檢查與新增在同一次儲存操作執行。完整替換本機 fallback 資料時先寫入另一組資料，最後切換讀取指標。雲端沿用 revision 比對，行情同步狀態儲存在裝置端。
+- `app/backup-export.js` 將一次讀取的資料快照轉成 schema 3 備份，保留交易來源、計畫、通膨與圖表偏好。`app/import-transactions.js` 接受檔案讀取、資料庫與確認函式。重複檔檢查與新增在同一次儲存操作執行。完整替換本機 fallback 資料時先寫入另一組資料，最後切換讀取指標。雲端沿用 revision 比對，行情同步狀態儲存在裝置端。
 - `npm run build` 使用 esbuild 從 `frontend/app.js` 的 ESM 匯入產生傳統腳本。`npm run check` 驗證產物是否與來源一致。`tests/architecture.test.js` 在沒有 DOM 或網路的環境下檢查共用模組。
 
 ## 建議的遷移順序
@@ -129,7 +129,7 @@ Next.js 靜態匯出可繼續使用靜態主機，但應規劃透過網址開啟
 
 ## 驗證方式
 
-在專案根目錄執行 `node scripts/build-static.cjs`、`node --test`、`node scripts/build-static.cjs --check`、`git diff --check`。連線版驗證環境為 Node.js 24.14.1。
+使用 Node.js 24，首次執行 `npm ci`。由根目錄執行 `npm run build`、`npm test`、`npm run check` 與 `git diff --check`。`npm run test:browser` 以 Chromium 驗證兩種 Pages 建置與直接開啟 HTML 的操作。
 
 - `tests/architecture.test.js`：阻止可重用模組依賴畫面／儲存／網路，檢查無瀏覽器環境匯入。
 - `tests/settings-store.test.js`：設定訂閱、寫入排隊、失敗恢復與實例隔離。

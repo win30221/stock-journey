@@ -28,7 +28,7 @@ import { toast } from '../components/toast.js';
 import { hashForPage, pageFromHash } from './router.js';
 import { memoizeLatest } from '../domain/trend.js';
 import { createDataWriteQueue, createCancellableTask, createAutosave } from './async-state.js';
-import { createDefaultSettings, createSettingsStore, normaliseSettings, normaliseProjectionSetting, normaliseGainMilestoneInterval, normaliseTrendTooltipEventLimit, normaliseTrendEventMarkerSettings } from './settings.js';
+import { createDefaultSettings, createSettingsStore, normaliseSettings, normaliseProjectionSetting, normaliseGainMilestoneInterval, normaliseTrendTooltipEventLimit } from './settings.js';
 import { validateTransactionFields } from '../domain/transaction-validation.js';
 
 let transactions = [], marketCaches = [], budgetPlans = [], budgetItems = [], syncProgress = '', settings = createDefaultSettings(), page = pageFromHash(globalThis.location?.hash), transactionModalOpen = false, dividendYear = null, marketSymbol = null, marketPriceMonth = null, autoSyncInProgress = false, marketSyncInProgress = false, marketSyncTimer = null, marketTradingDates = [], marketCalendarLoaded = false, marketCalendarRetryAfter = null;
@@ -59,7 +59,12 @@ const importTransactions = createCsvImporter({
   confirmPlan(plan) {
     const warnings = [...plan.errors];
     if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join('、')} 列與既有或同檔交易完全相同`);
-    return confirm(`${warnings.slice(0, 5).join('\n')}\n仍要匯入 ${plan.records.length} 筆有效資料嗎？`);
+    const details = warnings.slice(0, 5);
+    if (warnings.length > details.length) details.push(`另有 ${warnings.length - details.length} 則提示`);
+    return confirmDestructive({
+      title:'確認匯入 CSV？', description:`將新增 ${plan.records.length} 筆交易，請先核對下列資料。`,
+      details, confirmLabel:'匯入有效交易', cancelLabel:'取消匯入',
+    });
   },
 });
 let cloudUser = null;
@@ -485,7 +490,7 @@ async function syncMarket(options = {}) {
       task.check();
       const closeNote=isWaitingForTodayClose()?'；今日資料約 17:30 後更新':'';
       const syncMessage=failures.length?`完成，但 ${failures.length} 檔有資料未更新，系統稍後重試`:`已${automatic?'自動':''}同步 ${symbols.length} 檔市場資料${closeNote}`;
-      if(failures.length||!automatic)toast(syncMessage);
+      if (failures.length || !automatic) toast(syncMessage, { background:automatic });
       if(failures.length)console.warn('Market sync failures:',failures);
     });
   } catch(error) {
@@ -636,7 +641,7 @@ function render() {
   document.body?.classList.remove('mobile-nav-open');
   const m = page === 'overview' ? metrics() : null;
   const onboarding = getOnboardingState();
-  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span>${navBadge(id, onboarding)}</button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}</main></div>${transactionModal()}${aiImportGuide()}<div id="toast" role="status" aria-live="polite"></div>`;
+  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span>${navBadge(id, onboarding)}</button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}</main></div>${transactionModal()}${aiImportGuide()}`;
   formDrafts.bind(document.querySelector('#budgetItemForm'), budgetEditId);
   formDrafts.bind(document.querySelector('#transactionForm'), transactionEditId);
   bind();
@@ -1366,10 +1371,21 @@ function setBudgetBuffer(rate) {
 }
 function setBudgetTargetMode(mode) { return saveBudgetPreference({ selectedTarget:mode }); }
 function focusBudgetEditor() { requestAnimationFrame(()=>document.querySelector('#budgetName')?.focus()); }
-function openBudgetEditor(draft=null, id=null) {
-  if (budgetInflationSaving) return;
-  if (formDrafts.has('budgetItemForm') && !confirm('捨棄目前尚未儲存的生活費草稿？')) return;
-  formDrafts.discard('budgetItemForm'); budgetEditId=id; budgetDraft=draft; budgetEditorOpen=true; render(); focusBudgetEditor(); }
+async function openBudgetEditor(draft = null, id = null) {
+  if (budgetInflationSaving || dataMaintenance) return;
+  const revision = dataRevision;
+  if (formDrafts.has('budgetItemForm') && !await confirmDestructive({
+    title:'捨棄目前的生活費草稿？', description:'繼續開啟另一個項目會取代正在編輯的內容。',
+    confirmLabel:'捨棄草稿', cancelLabel:'繼續編輯',
+  })) return;
+  if (revision !== dataRevision || page !== 'budget') return;
+  formDrafts.discard('budgetItemForm');
+  budgetEditId = id;
+  budgetDraft = draft;
+  budgetEditorOpen = true;
+  render();
+  focusBudgetEditor();
+}
 function closeBudgetEditor() { formDrafts.discard('budgetItemForm'); budgetEditId=null; budgetDraft=null; budgetEditorOpen=false; render(); }
 function addBudgetSuggestion(index) { const suggestion=BUDGET_SUGGESTIONS[index];if(!suggestion)return;openBudgetEditor({bucket:'NEED',category:suggestion.category,name:suggestion.name,calculationMode:suggestion.category==='REPLACEMENT'?'REPLACEMENT':'RECURRING',occurrenceAmount:'',frequency:'ANNUAL',intervalCount:'1',replacementCycleYears:'4',amountBaseMonth:currentYearMonth(),note:''}); }
 async function deleteBudgetItem(id) {
@@ -1441,7 +1457,7 @@ function bindBudgetPage() {
     requestAnimationFrame(()=>document.querySelector('[data-budget-reorder]')?.focus({preventScroll:true}));
   });
   document.querySelectorAll('[data-budget-suggestion]').forEach(button=>button.addEventListener('click',()=>addBudgetSuggestion(Number(button.dataset.budgetSuggestion))));
-  document.querySelector('#budgetItemForm')?.addEventListener('submit',uiAction(saveBudgetItem)); document.querySelectorAll('input[name="calculationMode"]').forEach(input=>input.addEventListener('change',updateBudgetPreview));document.querySelector('#budgetFrequency')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetCategory')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetName')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetAmount')?.addEventListener('input',()=>mirrorBudgetAmount('recurring'));document.querySelector('#budgetReplacementAmount')?.addEventListener('input',()=>mirrorBudgetAmount('replacement'));document.querySelector('#budgetAmountBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('recurring'));document.querySelector('#budgetReplacementBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('replacement'));document.querySelector('#budgetInterval')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetReplacementCycle')?.addEventListener('input',updateBudgetPreview);document.querySelector('#useReplacementMode')?.addEventListener('click',()=>{document.querySelector('#budgetModeReplacement').checked=true;updateBudgetPreview();});
+  document.querySelector('#budgetItemForm')?.addEventListener('submit',uiAction(saveBudgetItem)); document.querySelectorAll('input[name="calculationMode"]').forEach(input=>input.addEventListener('change',updateBudgetPreview));document.querySelector('#budgetFrequency')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetCategory')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetName')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetAmount')?.addEventListener('input',()=>mirrorBudgetAmount('recurring'));document.querySelector('#budgetReplacementAmount')?.addEventListener('input',()=>mirrorBudgetAmount('replacement'));document.querySelector('#budgetAmountBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('recurring'));document.querySelector('#budgetReplacementBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('replacement'));document.querySelector('#budgetInterval')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetReplacementCycle')?.addEventListener('input',updateBudgetPreview);document.querySelector('#useReplacementMode')?.addEventListener('click',()=>{const mode = document.querySelector('#budgetModeReplacement'); mode.checked = true; mode.dispatchEvent(new Event('change', { bubbles:true }));});
   updateBudgetPreview(); document.querySelector('#cancelBudgetEdit')?.addEventListener('click',closeBudgetEditor);document.querySelectorAll('[data-budget-edit]').forEach(button=>button.addEventListener('click',()=>openBudgetEditor(null,button.dataset.budgetEdit)));document.querySelectorAll('[data-budget-toggle]').forEach(button=>button.addEventListener('click',uiAction(async()=>{const item=budgetItems.find(row=>row.id===button.dataset.budgetToggle);if(!item)return;await budgetItemRepository.save({...item,isActive:item.isActive===false,updatedAt:new Date().toISOString()});await load();})));document.querySelectorAll('[data-budget-move]').forEach(button=>button.addEventListener('click',uiAction(()=>moveBudgetItem(button.dataset.budgetId,button.dataset.budgetMove,button.dataset.budgetBucket))));document.querySelectorAll('[data-budget-delete]').forEach(button=>button.addEventListener('click',uiAction(()=>deleteBudgetItem(button.dataset.budgetDelete))));document.querySelector('#undoBudgetDelete')?.addEventListener('click',uiAction(restoreBudgetItem));
 }
 function bindMobileNavigation() {

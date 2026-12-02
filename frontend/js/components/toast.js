@@ -1,7 +1,15 @@
-export function toast(message) {
+let hideTimer = null;
+let foregroundVisible = false;
+
+export function toast(message, { background = false } = {}) {
   const element = document.querySelector('#toast');
-  if (!element) return;
+  if (!element || (background && foregroundVisible)) return;
+  clearTimeout(hideTimer);
+  foregroundVisible = !background;
   element.textContent = message;
   element.classList.add('show');
-  setTimeout(() => element.classList.remove('show'), 2800);
+  hideTimer = setTimeout(() => {
+    foregroundVisible = false;
+    element.classList.remove('show');
+  }, 2800);
 }

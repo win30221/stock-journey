@@ -76,6 +76,9 @@ test('budget preferences preserve draft controls and navigation restores the uns
   assert.equal(await page.locator('#budgetAdjustForInflation').isChecked(), false);
   await name.fill('手機');
   await page.locator('#useReplacementMode').click();
+  await navigate(page, 'settings');
+  await navigate(page, 'budget');
+  assert.equal(await page.locator('#budgetModeReplacement').isChecked(), true);
   await page.locator('#budgetReplacementCycle').fill('0.5');
   await page.locator('#budgetItemForm button[type="submit"]').click();
   await page.locator('[data-budget-edit]').first().waitFor();
@@ -185,11 +188,12 @@ test('a late CSV cannot restore cleared trades and two tabs cannot commit the sa
   await page.goto(url);
   await page.locator('[data-transaction-import]').first().waitFor();
   await second.goto(url);
+  const reader = await page.context().newPage();
+  await reader.goto(origin+'/dist-local/#settings');
+  await reader.locator('#backup').waitFor();
   await Promise.all([selectFile(page), selectFile(second)]);
   await Promise.any([page, second].map(tab => tab.getByText(/這份 CSV 已匯入過/).first().waitFor()));
-  await navigate(page, 'settings');
-  assert.equal((await exportBackup(page)).transactions.length, 1);
-  await navigate(page, 'transactions');
+  assert.equal((await exportBackup(reader)).transactions.length, 1);
   await page.evaluate(() => {
     const read = File.prototype.text;
     File.prototype.text = function () {
@@ -204,4 +208,32 @@ test('a late CSV cannot restore cleared trades and two tabs cannot commit the sa
   await page.getByText(/資料已清除|全部資料已清除|已清除所有資料/).first().waitFor();
   await page.evaluate(() => window.finishReading());
   assert.equal((await exportBackup(page)).transactions.length, 0);
+});
+
+test('a mixed CSV opens the same cancellable confirmation as other data changes', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#transactions');
+  const file = { name:'mixed.csv',mimeType:'text/csv',buffer:Buffer.from(
+    'date,acquisition_type,symbol,quantity,price,fee\n2026-04-01,MANUAL_BUY,0050,1,100,0\ninvalid,MANUAL_BUY,0050,2,99,0') };
+  async function choose() {
+    const pending = page.waitForEvent('filechooser');
+    await page.locator('[data-transaction-import]').first().click();
+    await (await pending).setFiles(file);
+    return page.getByRole('alertdialog');
+  }
+  let dialog = await choose();
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /第 3 列/);
+  await dialog.getByRole('button', {name:'取消匯入'}).click();
+  await navigate(page, 'settings');
+  assert.equal((await exportBackup(page)).transactions.length, 0);
+  await navigate(page, 'transactions');
+  dialog = await choose();
+  await dialog.getByRole('button', {name:'匯入有效交易'}).click();
+  await page.getByText(/已匯入 1 筆交易/).first().waitFor();
+  await navigate(page, 'settings');
+  const saved = (await exportBackup(page)).transactions;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].sourceRowNumber, 2);
+  assert.ok(saved[0].importFileFingerprint);
 });

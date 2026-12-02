@@ -100,3 +100,45 @@ test('cloud replacement distinguishes committed data from a local cleanup error'
   assert.equal(context.commits,1);
   assert.match(outcome.cacheError.message,/快取/);
 });
+
+test('backup export reads the latest cloud snapshot without rebasing stale edits', async () => {
+  const { createCloudDataStore } = await import('../frontend/js/repositories/cloud.js');
+  let revision = 1, data = { transactions:[], settings:[], budgetPlans:[], budgetItems:[] };
+  const store = createCloudDataStore({ request:async (path, options) => {
+    if (!options) return { revision, data };
+    assert.equal(options.body.revision, 1);
+    throw Object.assign(Error('舊版本'), { status:409 });
+  } });
+  await store.repository('transactions').list();
+  data = { ...data, transactions:[{ id:'second-tab' }] }; revision++;
+  assert.deepEqual((await store.readBackup()).transactions, [{ id:'second-tab' }]);
+  await assert.rejects(store.repository('transactions').save({ id:'other' }), { status:409 });
+});
+
+test('a legacy budget can use the only plan, while explicit orphans and ambiguous plans fail before restore', async () => {
+  const { readBackupPayload } = await import('../frontend/js/domain/backup.js');
+  const { validateAccountData } = await import('../backend/server/api.mjs');
+  const item = {id:'rent',bucket:'NEED',name:'租金',calculationMode:'RECURRING',frequency:'MONTHLY',occurrenceAmount:'18000'};
+  const collections = {transactions:[],budgetPlans:[{id:'p'}],budgetItems:[item]};
+  const backup = { ...collections,schemaVersion:3,settings:{} };
+  assert.equal(readBackupPayload(backup,3,[]).budgetItems[0].planId, 'p');
+  assert.equal(JSON.parse(validateAccountData({ ...collections,settings:[] })).budgetItems[0].planId, 'p');
+  for (const invalid of [{budgetItems:[{...item,planId:'other'}]}, {budgetPlans:[]}, {budgetPlans:[{id:'p'},{id:'p2'}]}]) {
+    assert.throws(() => readBackupPayload({ ...backup,...invalid },3,[]), /計畫/);
+    assert.throws(() => validateAccountData({ ...collections,...invalid,settings:[] }), /計畫/);
+  }
+  assert.equal(item.planId, undefined);
+});
+
+test('projection inputs reject blanks and apply the account limits before converting percentages', async () => {
+  const { readProjectionInputs, validateProjectionValues } = await import('../frontend/js/domain/projection-input.js');
+  const fields = { birthMonth:'1961-11', monthlyContribution:'10000000', otherMonthlyIncome:'0', annualReturnRate:'6', withdrawalRate:'0' };
+  const read = changes => readProjectionInputs({ ...fields, ...changes }, '2026-11');
+  assert.equal(read({}).currentAge, 65);
+  assert.equal(read({}).annualReturnRate, 0.06);
+  assert.equal(validateProjectionValues(read({})), null);
+  for (const field of ['monthlyContribution', 'otherMonthlyIncome', 'annualReturnRate', 'withdrawalRate']) {
+    assert.equal(validateProjectionValues(read({[field]:''})).field, field);
+    assert.equal(validateProjectionValues(read({[field]:10000001})).field, field);
+  }
+});
