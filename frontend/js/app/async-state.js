@@ -82,3 +82,17 @@ export function createAutosave(write, { delay = 500, onError = () => {} } = {}) 
     },
   };
 }
+
+export function createDataWriteQueue() {
+  let tail = Promise.resolve(), generation = 0;
+  return {
+    get generation() { return generation; },
+    enqueue(action, expected = generation) {
+      const pending = tail.then(() => expected === generation ? action() : undefined);
+      tail = pending.catch(() => {});
+      return pending;
+    },
+    invalidate() { generation++; },
+    whenIdle() { return tail; },
+  };
+}

@@ -11,7 +11,7 @@ import { checkedThrough, createMarketSyncPlan, dateMin, dividendKey, firstMarket
 import { readBackupPayload } from './js/domain/backup.js';
 import { planCsvTransactionImport } from './js/domain/transaction-import.js';
 import { createStockSearch } from './js/app/stock-search.js';
-import { budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readLocalPersonalData } from './js/repositories/browser.js';
+import { waitForPersonalWrites, addTransactionImport, patchBudgetPlan, budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readLocalPersonalData } from './js/repositories/browser.js';
 import { createCloudDataStore } from './js/repositories/cloud.js';
 import { isCloudMode, cloudRequest, loadGoogleSignIn } from './js/app/cloud-session.js';
 import { fetchFinMindData } from './js/services/finmind.js';
@@ -22,7 +22,7 @@ import { bindAccountMenu } from './js/components/account-menu.js';
 import { toast } from './js/components/toast.js';
 import { hashForPage, pageFromHash } from './js/app/router.js';
 import { memoizeLatest } from './js/domain/trend.js';
-import { createCancellableTask, createAutosave } from './js/app/async-state.js';
+import { createDataWriteQueue, createCancellableTask, createAutosave } from './js/app/async-state.js';
 import { createDefaultSettings, createSettingsStore, normaliseSettings, normaliseProjectionSetting, normaliseGainMilestoneInterval, normaliseTrendTooltipEventLimit, normaliseTrendEventMarkerSettings } from './js/app/settings.js';
 import { validateTransactionFields } from './js/domain/transaction-validation.js';
 
@@ -47,6 +47,7 @@ const comparisonPage = createComparisonPage({
 });
 let dataMaintenance = false, dataRevision = 0;
 let loadQueue = Promise.resolve();
+const personalCommands = createDataWriteQueue();
 let cloudUser = null;
 let accountStore = null;
 let accountMenuCleanup = null;
@@ -111,7 +112,7 @@ const projectionAutosave=createAutosave(saveSettingsPatch,{onError:(error,retry)
 async function replaceDataSafely(action, { discardSettings = true } = {}) {
   if(dataMaintenance)return;
   dataMaintenance=true;
-  dataRevision++;
+  dataRevision++;  personalCommands.invalidate();
   const shell=document.querySelector('.shell'),previousInert=shell?.inert;
   if(shell)shell.inert=true;
   clearTimeout(marketSyncTimer);
@@ -119,6 +120,8 @@ async function replaceDataSafely(action, { discardSettings = true } = {}) {
     await marketTask.cancel();
     await comparisonPage.reset();
     // Data migrations can write during loading, so finish them before replacement.
+    await personalCommands.whenIdle();
+    await waitForPersonalWrites();
     await loadQueue;
     if(discardSettings)await Promise.all([chartSettingsAutosave.cancel(),projectionAutosave.cancel()]);
     else {const saved=await Promise.all([chartSettingsAutosave.flush(),projectionAutosave.flush()]);if(saved.includes(false))throw Error('設定尚未儲存，請重試後再清除快取');}
@@ -496,7 +499,7 @@ function budgetItemCard(item, index, total) {
 
 function budgetGoalSettingsPanel(summary=budgetSummary(), plan=budgetPlan()) {
   const bufferRate=Number(plan?.bufferRateBps||0)/100, selectedIdeal=plan?.selectedTarget!=='NEEDS_ONLY';
-  return `<section class="panel budget-goal-settings" aria-labelledby="budget-goal-settings-title"><div class="panel-title"><div><p class="eyebrow">目標口徑</p><h2 id="budget-goal-settings-title">覆蓋率、安全緩衝與通膨</h2><p>設定生活線、安全緩衝與年通膨率，調整退休生活費的計算基準。</p></div></div><div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">目前基本需要 ${fmt(summary.needsAnnual/12)}；${selectedIdeal?'含品質想要與安全緩衝':'不含品質想要'}。</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></section>`;
+  return `<section class="panel budget-goal-settings" aria-labelledby="budget-goal-settings-title"><div class="panel-title"><div><p class="eyebrow">目標口徑</p><h2 id="budget-goal-settings-title">覆蓋率、安全緩衝與通膨</h2><p>設定生活線、安全緩衝與年通膨率，調整退休生活費的計算基準。</p></div></div><div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">${budgetTargetHint(summary)}</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></section>`;
 }
 function budgetEditor() {
   const existing=budgetItems.find(item => item.id===budgetEditId);
@@ -532,13 +535,37 @@ function contextualStepBanner(currentPage, onboarding = getOnboardingState(), sh
   }
   return '';
 }
+function renderBudgetSummary(summary) {
+  const plan = summary.plan;
+  return `<section class="budget-summary-grid"><article><span>基本需要</span><strong>${fmt(summary.needsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.needsAnnual)}</small></article><article><span>品質想要</span><strong>${fmt(summary.wantsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.wantsAnnual)}</small></article><article><span>安全緩衝</span><strong>${plan?.bufferRateBps/100 || 0}%</strong><small>每月 ${fmt(summary.bufferAnnual/12)}</small></article><article class="budget-total"><span>目前月現金流目標</span><strong>${fmt(summary.targetMonthly)}</strong><small>依各項支出的通膨設定換算</small></article></section>`;
+}
+function refreshBudgetPreferences() {
+  const summary = budgetSummary();
+  const grid = document.querySelector('.budget-summary-grid');
+  if (grid) grid.outerHTML = renderBudgetSummary(summary);
+  const rate = Number(summary.plan?.bufferRateBps || 0) / 100;
+  for (const button of document.querySelectorAll('[data-buffer-rate]')) {
+    const selected = Number(button.dataset.bufferRate) === rate;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+  const custom = document.querySelector('#customBufferRate');
+  if (custom && document.activeElement !== custom) custom.value = String(rate);
+  const mode = document.querySelector('#budgetTargetMode');
+  if (mode) mode.value = summary.plan.selectedTarget;
+  const hint = document.querySelector('#budgetTargetHint');
+  if (hint) hint.textContent = budgetTargetHint(summary);
+}
+function budgetTargetHint(summary) {
+  return `目前基本需要 ${fmt(summary.needsAnnual / 12)}；${summary.plan?.selectedTarget === 'NEEDS_ONLY' ? '不含品質想要' : '含品質想要與安全緩衝'}。`;
+}
 function livingBudgetPage() {
   const summary=budgetSummary(), plan=summary.plan, ordered=orderedBudgetItems(), needs=ordered.filter(item=>item.bucket==='NEED'), wants=ordered.filter(item=>item.bucket==='WANT');
   const hasItems=budgetItems.length>0;
   const undo=budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
   const listSection=(bucket,title,items)=>{const active=items.filter(item=>item.isActive!==false), monthly=active.reduce((sum,item)=>sum+currentAnnualBudget(item)/12,0), rows=items.map((item,index)=>budgetItemCard(item,index,items.length)).join('') || `<p class="budget-filter-empty">尚未有${title}項目。</p>`;return `<section class="budget-list-section" aria-labelledby="budget-list-${bucket}"><div class="budget-list-section-heading"><div><h3 id="budget-list-${bucket}">${title}</h3><p>${items.length} 項${active.length ? ` · 目前每月 ${fmt(monthly)}` : ''}</p></div><span>${bucket==='NEED'?'必要生活開支':'讓退休生活更有餘裕'}</span></div><div class="budget-items">${rows}</div></section>`;};
   const list = `<section class="panel budget-list"><div class="panel-title"><div><p class="eyebrow">明細</p><h2>生活支出項目</h2><p>${budgetReorderMode?'使用上下箭頭調整項目順序；完成後點「完成排序」。':'基本需要與品質想要會分開計算；可新增、編輯或調整項目順序。'}</p></div><div class="budget-list-actions"><button class="secondary budget-reorder-button" type="button" data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode?'完成排序':'調整順序'}</button><button class="primary budget-add-button" type="button" id="addBudgetItem" aria-expanded="${budgetEditorOpen}">＋ 新增項目</button></div></div><div class="budget-column-head" aria-hidden="true"><span>層級、分類與項目</span><span>每月需求／年預算</span><span>操作</span></div>${listSection('NEED','基本需要',needs)}${listSection('WANT','品質想要',wants)}</section>`;
-  return `<section class="budget-page ${budgetReorderMode?'is-reordering':''}">${contextualStepBanner('budget')}<section class="budget-hero"><div><p class="eyebrow">退休現金流</p><h2>我的退休生活預算</h2><p>先從最固定的生活支出開始，再逐步補上保險、醫療與耐用品汰換費用。</p></div></section>${undo}<section class="budget-summary-grid"><article><span>基本需要</span><strong>${fmt(summary.needsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.needsAnnual)}</small></article><article><span>品質想要</span><strong>${fmt(summary.wantsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.wantsAnnual)}</small></article><article><span>安全緩衝</span><strong>${plan?.bufferRateBps/100 || 0}%</strong><small>每月 ${fmt(summary.bufferAnnual/12)}</small></article><article class="budget-total"><span>目前月現金流目標</span><strong>${fmt(summary.targetMonthly)}</strong><small>依各項支出的通膨設定換算</small></article></section>${budgetGoalSettingsPanel(summary,plan)}${hasItems ? `${list}${budgetEditorOpen ? budgetEditor() : ''}` : `${budgetEmptyState()}${budgetEditorOpen ? budgetEditor() : ''}`}</section>`;
+  return `<section class="budget-page ${budgetReorderMode?'is-reordering':''}">${contextualStepBanner('budget')}<section class="budget-hero"><div><p class="eyebrow">退休現金流</p><h2>我的退休生活預算</h2><p>先從最固定的生活支出開始，再逐步補上保險、醫療與耐用品汰換費用。</p></div></section>${undo}${renderBudgetSummary(summary)}${budgetGoalSettingsPanel(summary,plan)}${hasItems ? `${list}${budgetEditorOpen ? budgetEditor() : ''}` : `${budgetEmptyState()}${budgetEditorOpen ? budgetEditor() : ''}`}</section>`;
 }
 function navIcon(id) {
   const paths={
@@ -587,7 +614,7 @@ function render() {
   document.body?.classList.remove('mobile-nav-open');
   const m = page === 'overview' ? metrics() : null;
   const onboarding = getOnboardingState();
-  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span>${navBadge(id, onboarding)}</button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>資料只留在這台裝置</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}</main></div>${transactionModal()}${aiImportGuide()}<div id="toast" role="status" aria-live="polite"></div>`;
+  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span>${navBadge(id, onboarding)}</button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}</main></div>${transactionModal()}${aiImportGuide()}<div id="toast" role="status" aria-live="polite"></div>`;
   bind();
   bindAccountControls();
 }
@@ -650,8 +677,6 @@ function bindAccountControls() {
     }
   }
   updateAccountSaveState(accountSaveState);
-  const privacyLabel = document.querySelector('.privacy b');
-  if (privacyLabel) privacyLabel.textContent = '個人資料儲存在雲端帳號';
 }
 function splitDataNotice() {
   if (['stock-comparison', 'settings', 'budget'].includes(page) || !transactions.length) return '';
@@ -696,8 +721,11 @@ function onboardingPreview() {
 function retirementBirthMonthIsConfirmed() {
   return settings.retirementBirthMonthConfirmed===true&&isYearMonth(settings.retirementBirthMonth);
 }
+function personalStorageLabel() {
+  return cloudUser ? '資料會儲存至你的雲端帳號' : '資料只留在這台裝置';
+}
 function overviewBirthMonthPrompt() {
-  return `<section class="overview-birth-card" aria-labelledby="overview-birth-title"><div class="overview-birth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M6 20v-2a6 6 0 0 1 12 0v2M5 4h14v16H5z"/></svg></div><div class="overview-birth-copy"><p class="eyebrow">完成退休試算</p><h2 id="overview-birth-title">還差一步，就能算出退休時間</h2><p>請輸入出生年月，系統才能換算目前年齡與預估退休年月。</p></div><form id="overviewBirthMonthForm" class="overview-birth-form" novalidate><label for="overviewBirthMonth">出生年月</label><div><input id="overviewBirthMonth" class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" required aria-describedby="overviewBirthHint overviewBirthError"></div><small id="overviewBirthHint">選擇出生年月後會自動開始試算；${cloudUser?'資料會儲存至你的雲端帳號。':'資料只留在這台裝置。'}</small><small id="overviewBirthSaveStatus" role="status">選擇後會自動開始試算。</small><small id="overviewBirthError" class="field-error" role="alert"></small></form></section>`;
+  return `<section class="overview-birth-card" aria-labelledby="overview-birth-title"><div class="overview-birth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M6 20v-2a6 6 0 0 1 12 0v2M5 4h14v16H5z"/></svg></div><div class="overview-birth-copy"><p class="eyebrow">完成退休試算</p><h2 id="overview-birth-title">還差一步，就能算出退休時間</h2><p>請輸入出生年月，系統才能換算目前年齡與預估退休年月。</p></div><form id="overviewBirthMonthForm" class="overview-birth-form" novalidate><label for="overviewBirthMonth">出生年月</label><div><input id="overviewBirthMonth" class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" required aria-describedby="overviewBirthHint overviewBirthError"></div><small id="overviewBirthHint">選擇出生年月後會自動開始試算；${personalStorageLabel()}。</small><small id="overviewBirthSaveStatus" role="status">選擇後會自動開始試算。</small><small id="overviewBirthError" class="field-error" role="alert"></small></form></section>`;
 }
 function overviewRetirementSnapshot() {
   if (!retirementBirthMonthIsConfirmed()) return overviewBirthMonthPrompt();
@@ -807,7 +835,7 @@ function retirementProjectionResult(projection) {
   return `<section class="projection-results" aria-live="polite"><article class="projection-hero ${found?'is-on-time':'is-behind'}"><div><p>系統推算的最早可退休年齡</p><strong>${headline}</strong></div><span>${status}</span><div class="projection-progress-label"><small>股息優先支付生活費</small><small>固定推演至 100 歲</small></div></article><section class="projection-kpis"><article><span>最早退休年月</span><strong>${found?projectionYearMonthLabel(projection.retirementMonth):'—'}</strong><small>${found?'由出生年月與最早退休年齡換算':'目前條件尚未找到可退休年月'}</small></article><article><span>退休時預估年股息</span><strong>${found?fmt(projection.projectedAssets*projection.dividendYield):'—'}</strong><small>以目前持股近 12 個月配息推估</small></article><article><span>賣股提領率上限</span><strong>${(projection.withdrawalRate*100).toFixed(1)}%</strong><small>預設 0%；僅在股息與其他收入不足時使用</small></article><article class="${found?'':'projection-risk'}"><span>100 歲預估剩餘資產</span><strong>${found?fmt(projection.assetsAtLifeExpectancy):'未達標'}</strong><small>已扣除股息不足時的賣股提領</small></article></section><section class="panel projection-chart-panel">${projectionChart(projection)}</section><section class="projection-summary ${found?'is-on-time':'is-behind'}"><i aria-hidden="true">${found?'✓':'!'}</i><div><b>${found?'試算可支應到 100 歲':'100 歲前尚未找到可退休年齡'}</b><span>${summary}</span></div></section></section>`;
 }
 function retirementBirthMonthRequiredResult() {
-  return `<section class="panel projection-needs-data projection-needs-birth"><p class="eyebrow">先確認個人資料</p><h2>輸入出生年月後開始試算</h2><p>我們只需要年月來換算目前年齡與退休年月，不需要完整生日；資料只會儲存在這台裝置。</p></section>`;
+  return `<section class="panel projection-needs-data projection-needs-birth"><p class="eyebrow">先確認個人資料</p><h2>輸入出生年月後開始試算</h2><p>我們只需要年月來換算目前年齡與退休年月，不需要完整生日；${personalStorageLabel()}。</p></section>`;
 }
 function dividendCoverageNotice(forecast) {
   return `<section class="panel projection-needs-data" role="status"><p class="eyebrow">配息資料待補齊</p><h2>完成市場同步後顯示退休試算</h2><p>${escapeHtml(forecast.incompleteSymbols.join('、'))} 的近一年配息或分割資料尚未完整。資料不足不代表沒有配息，補齊後才能估算退休時間。</p><button class="primary" type="button" data-page="market-data">查看並同步市場資料</button></section>`;
@@ -953,7 +981,7 @@ function transactionsPage() {
   const groups = transactionGroups();
   const undo = transactionUndoNotice();
   const banner = contextualStepBanner('transactions');
-  const actions = `<div class="transaction-actions"><div class="transaction-page-actions"><button class="primary" data-add-transaction>新增交易</button><button class="secondary" data-transaction-import>匯入 CSV</button><button class="secondary" id="aiImportGuide">請 AI 整理</button></div><p class="transaction-import-help">先讓 AI 整理成標準 CSV，再匯入；資料只會儲存在此裝置。<a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p></div>`;
+  const actions = `<div class="transaction-actions"><div class="transaction-page-actions"><button class="primary" data-add-transaction>新增交易</button><button class="secondary" data-transaction-import>匯入 CSV</button><button class="secondary" id="aiImportGuide">請 AI 整理</button></div><p class="transaction-import-help">先讓 AI 整理成標準 CSV，再匯入；${personalStorageLabel()}。<a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p></div>`;
   const body = groups.length ? `${undo}<section class="panel transactions-panel"><div class="panel-title"><div><h2>交易紀錄</h2><p>股數及損益已依已知分割調整；明細保留原始交易。反分割零股以等值股數估算，未計零股現金結算。</p></div>${actions}</div><div class="transaction-groups">${groups.map(group => {
     const name = cacheFor(group.symbol)?.name;
     const latest = lastPrice(group.symbol);
@@ -1283,8 +1311,26 @@ async function setBudgetInflationRate(input) {
     toast('已更新年通膨率');
   }
 }
-async function setBudgetBuffer(rate) { const plan=budgetPlan(); if(!plan)return; const normalized=Math.max(0,Math.min(50,Number(rate)||0)); const next={...plan,bufferRateBps:Math.round(normalized*100),updatedAt:new Date().toISOString()};await budgetPlanRepository.save(next);budgetPlans=[next];render(); }
-async function setBudgetTargetMode(mode) { const plan=budgetPlan();if(!plan)return;const next={...plan,selectedTarget:mode,updatedAt:new Date().toISOString()};await budgetPlanRepository.save(next);budgetPlans=[next];render(); }
+async function saveBudgetPreference(changes) {
+  if (dataMaintenance) return;
+  const revision = dataRevision;
+  const changed = await personalCommands.enqueue(async () => {
+    const current = budgetPlan();
+    if (!current || Object.entries(changes).every(([key, value]) => current[key] === value)) return false;
+    const next = await patchBudgetPlan(current, { ...changes, updatedAt:new Date().toISOString() });
+    if (revision === dataRevision) budgetPlans = [next];
+    return true;
+  });
+  if (changed && page === 'budget' && revision === dataRevision) refreshBudgetPreferences();
+}
+function setBudgetBuffer(rate) {
+  const value = Number(rate);
+  if (String(rate).trim() === '' || !Number.isFinite(value) || value < 0 || value > 50) {
+    throw Error('安全緩衝率請填寫 0 到 50%。');
+  }
+  return saveBudgetPreference({ bufferRateBps:Math.round(value * 100) });
+}
+function setBudgetTargetMode(mode) { return saveBudgetPreference({ selectedTarget:mode }); }
 function focusBudgetEditor() { requestAnimationFrame(()=>document.querySelector('#budgetName')?.focus()); }
 function openBudgetEditor(draft=null) { if(budgetInflationSaving)return; budgetEditId=null; budgetDraft=draft; budgetEditorOpen=true; render(); focusBudgetEditor(); }
 function closeBudgetEditor() { budgetEditId=null; budgetDraft=null; budgetEditorOpen=false; render(); }
@@ -1692,9 +1738,18 @@ function bind() {
   addNumberSteppers();
   document.querySelector('#backup')?.addEventListener('click', backup); document.querySelector('#restore')?.addEventListener('change', e => restore(e.target.files[0]));
   document.querySelector('#clearMarket')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除市場快取？',description:'價格與配息快取會被移除，且不會立刻自動重抓。',details:['交易紀錄與退休規劃不會受到影響。','可稍後手動同步，否則等下一個 17:30 排程更新。'],confirmLabel:'清除快取'})){await replaceDataSafely(async()=>{const pausedUntil=nextMarketBoundary().toISOString();await marketCacheRepository.clear();marketCaches=[];await saveSettingsPatch({lastSuccessfulMarketSyncDate:null,lastMarketSyncAttemptDate:null,marketAutoSyncPausedUntil:pausedUntil});await load();toast('市場快取已清除；自動重建暫停至下次排程');},{discardSettings:false});}}));
-  document.querySelector('#clearAll')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除全部個人資料？',description:cloudUser?'這會永久刪除目前登入帳號的投資與退休規劃資料，其他裝置也會受到影響。':'這會永久刪除目前瀏覽器中的投資與退休規劃資料。',details:['包含交易、退休規劃、試算設定與市場快取。', '此操作無法復原，建議先匯出備份。'],confirmLabel:'永久清除'})){await replaceDataSafely(async()=>{await replaceBrowserData({});settingsStore.replace(createDefaultSettings());budgetPlans=[];budgetItems=[];transactions=[];marketCaches=[];clearUndoHistory();await load();toast(cloudUser?'帳號個人資料已清除':'本機個人資料已清除');});}}));
+  document.querySelector('#clearAll')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除全部個人資料？',description:cloudUser?'這會永久刪除目前登入帳號的投資與退休規劃資料，其他裝置也會受到影響。':'這會永久刪除目前瀏覽器中的投資與退休規劃資料。',details:['包含交易、退休規劃、試算設定與市場快取。', '此操作無法復原，建議先匯出備份。'],confirmLabel:'永久清除'})){await replaceDataSafely(async()=>{const outcome = await replaceBrowserData({});settingsStore.replace(createDefaultSettings());budgetPlans=[];budgetItems=[];transactions=[];marketCaches=[];clearUndoHistory();await load();showReplacementOutcome(outcome, cloudUser?'帳號個人資料已清除':'本機個人資料已清除');});}}));
 }
-function filePicker(accept, cb) { const input=document.createElement('input'); input.type='file'; input.accept=accept; input.onchange=()=>input.files[0]&&cb(input.files[0]); input.click(); }
+function filePicker(accept, callback) {
+  const revision = dataRevision;
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = accept;
+  input.onchange = () => {
+    if (input.files[0] && revision === dataRevision && !dataMaintenance) void callback(input.files[0]);
+  };
+  input.click();
+}
 async function copyAiImportPrompt() {
   const prompt=aiImportPrompt();
   try { await navigator.clipboard.writeText(prompt); }
@@ -1702,16 +1757,34 @@ async function copyAiImportPrompt() {
   toast('AI 整理指令已複製');
 }
 async function importCsv(file) {
+  if (dataMaintenance) return;
+  const generation = personalCommands.generation;
+  const isCurrent = () => !dataMaintenance && generation === personalCommands.generation;
   try {
-    const result=planCsvTransactionImport(await file.text(),transactions,uid);
-    if(result.duplicateFile){alert('這份 CSV 已經匯入過，為避免持股重複，本次沒有再次匯入。');return;}
-    const warnings=[...result.errors];
-    if(result.duplicateRows.length)warnings.push(`第 ${result.duplicateRows.join('、')} 列與既有或同檔交易完全相同`);
-    if(warnings.length && !confirm(`發現 ${warnings.length} 項需要確認：\n${warnings.slice(0,5).join('\n')}\n\n仍要匯入 ${result.records.length} 筆有效資料嗎？`)) return;
-    if(!result.records.length){alert(warnings.join('\n')||'CSV 沒有可匯入的交易');return;}
-    await transactionRepository.saveMany(result.records); const onboardingCompleted=await load({ announceOnboardingCompletion:true }); if(!onboardingCompleted)toast(`已匯入 ${result.records.length} 筆交易${result.errors.length?`，略過 ${result.errors.length} 筆錯誤`:''}`);
-  } catch (error) { alert(`無法匯入 CSV：${error.message}`); }
+    const text = await file.text();
+    if (!isCurrent()) return;
+    const result = await personalCommands.enqueue(async () => {
+      const existing = await transactionRepository.list();
+      if (!isCurrent()) return;
+      const plan = planCsvTransactionImport(text, existing, uid);
+      if (plan.duplicateFile) return { duplicate:true };
+      const warnings = [...plan.errors];
+      if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join('、')} 列與既有或同檔交易完全相同`);
+      if (!plan.records.length) throw Error(warnings.join('\n') || 'CSV 沒有可匯入的交易');
+      if (warnings.length && !confirm(`${warnings.slice(0,5).join('\n')}\n仍要匯入 ${plan.records.length} 筆有效資料嗎？`)) return;
+      if (!isCurrent()) return;
+      if (!await addTransactionImport(plan.records)) return { duplicate:true };
+      return { count:plan.records.length, skipped:plan.errors.length };
+    }, generation);
+    if (!result || !isCurrent()) return;
+    if (result.duplicate) { toast('這份 CSV 已匯入過，本次沒有重複新增'); return; }
+    const completed = await load({ announceOnboardingCompletion:true });
+    if (isCurrent() && !completed) toast(`已匯入 ${result.count} 筆交易${result.skipped ? `，略過 ${result.skipped} 筆錯誤` : ''}`);
+  } catch (error) {
+    if (isCurrent()) reportOperationError(error, '無法匯入 CSV', () => isCurrent() && importCsv(file));
+  }
 }
+
 function openTransactionModal(id = null) { transactionEditId = typeof id==='string' ? id : null; transactionModalReturnId=transactionEditId; transactionModalOpen = true; render(); }
 function closeTransactionModal() { transactionEditId = null; transactionModalOpen = false; render(); }
 function updateTransactionPriceField() {
@@ -1762,19 +1835,36 @@ async function saveManualTransaction(event) {
 function download(content,name,type) { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([content],{type})); a.download=name; a.click(); URL.revokeObjectURL(a.href); }
 function backupSettings() { const { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion } = settings; return { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed:retirementBirthMonthConfirmed===true, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion, trendTooltipEventLimit:trendTooltipEventLimit(), showTotalAsset: settings.showTotalAsset ?? true, showTotalReturn: settings.showTotalReturn ?? true, gainMilestoneInterval: gainMilestoneInterval(), ...normaliseTrendEventMarkerSettings(settings) }; }
 function backupTransaction(transaction) { const { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint = null } = transaction; return { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint }; }
-async function backup(){if(dataMaintenance)return;const saved=await Promise.all([chartSettingsAutosave.flush(),projectionAutosave.flush()]);if(saved.includes(false))return;await settingsStore.whenIdle();const orderedItems=normalisedBudgetItems();download(JSON.stringify({schemaVersion:BACKUP_SCHEMA_VERSION,exportedAt:new Date().toISOString(),appVersion:APP_VERSION,transactions:transactions.map(backupTransaction),settings:backupSettings(),budgetPlans,budgetItems:orderedItems},null,2),`stock-portfolio-backup-${today()}.json`,'application/json');toast('備份檔已下載');}
+async function backup(){if(dataMaintenance)return;await personalCommands.whenIdle();await waitForPersonalWrites();await loadQueue;const saved=await Promise.all([chartSettingsAutosave.flush(),projectionAutosave.flush()]);if(saved.includes(false))return;await settingsStore.whenIdle();const orderedItems=normalisedBudgetItems();download(JSON.stringify({schemaVersion:BACKUP_SCHEMA_VERSION,exportedAt:new Date().toISOString(),appVersion:APP_VERSION,transactions:transactions.map(backupTransaction),settings:backupSettings(),budgetPlans,budgetItems:orderedItems},null,2),`stock-portfolio-backup-${today()}.json`,'application/json');toast('備份檔已下載');}
+function showReplacementOutcome(outcome, message) {
+  toast(message);
+  if (!outcome?.cacheError) return;
+  const revision = dataRevision;
+  async function retry() {
+    if (revision !== dataRevision) return;
+    try { await marketCacheRepository.clear(); await load(); toast('本機行情快取已清除'); }
+    catch (error) { reportOperationError(error, '帳號資料已更新，本機行情快取尚未清除', retry); }
+  }
+  reportOperationError(outcome.cacheError, '帳號資料已更新，本機行情快取尚未清除', retry);
+}
+
 async function restore(file) {
+  let revision = dataRevision;
   try {
     const data=readBackupPayload(JSON.parse(await file.text()),BACKUP_SCHEMA_VERSION,Object.keys(ACQUISITIONS));
+    if (revision !== dataRevision || dataMaintenance) return;
     if(!await confirmDestructive({title:'以備份覆蓋目前資料？',description:cloudUser?'備份會取代目前登入帳號的資料，其他裝置重新載入後也會套用。':'目前瀏覽器中的資料會先被清除，再還原備份內容。',details:[`備份含 ${data.transactions.length} 筆交易紀錄。`,'建議先匯出目前資料，以免遺失。'],confirmLabel:'覆蓋並還原'})) return;
+    if (revision !== dataRevision || dataMaintenance) return;
     const restoredSettings=normaliseSettings({ ...data.settings, id:'default', monthlyExpenseTarget:0 }, { asOfMonth:currentYearMonth(), resetMarketSync:true });
     await replaceDataSafely(async()=>{
-      await replaceBrowserData({transactions:data.transactions.map(backupTransaction),settings:[restoredSettings],marketCache:[],budgetPlans:data.budgetPlans,budgetItems:data.budgetItems});
+      revision = dataRevision;
+      const outcome = await replaceBrowserData({transactions:data.transactions.map(backupTransaction),settings:[restoredSettings],marketCache:[],budgetPlans:data.budgetPlans,budgetItems:data.budgetItems});
       settingsStore.replace(restoredSettings);
       clearUndoHistory();
-      await load();toast('已還原備份；請重新同步市場資料');
+      await load();
+      showReplacementOutcome(outcome, '已還原備份，請重新同步市場資料');
     });
-  } catch(e) { alert(`無法還原備份：${e.message}`); }
+  } catch (error) { reportOperationError(error, '無法還原備份', () => revision === dataRevision && restore(file)); }
 }
 let cloudSessionStart = null;
 
@@ -1864,13 +1954,15 @@ async function logoutCloudAccount() {
     }
     started = true;
     dataMaintenance = true;
-    dataRevision++;
+    dataRevision++;    personalCommands.invalidate();
     if (shell) shell.inert = true;
     clearTimeout(marketSyncTimer);
     const pending = chartSettingsAutosave.hasPending || projectionAutosave.hasPending || accountSaveState.state === 'saving';
     if (logoutButton) logoutButton.textContent = pending ? '正在儲存設定…' : '正在登出…';
     await marketTask.cancel();
     await comparisonPage.reset();
+    await personalCommands.whenIdle();
+    await waitForPersonalWrites();
     await loadQueue;
     const saved = await Promise.all([chartSettingsAutosave.flush(), projectionAutosave.flush()]);
     if (saved.includes(false)) throw Object.assign(Error('設定尚未儲存，請重試後再登出'), { status:accountSaveState.error?.status });
