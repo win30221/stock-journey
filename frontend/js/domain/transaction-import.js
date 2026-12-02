@@ -56,7 +56,8 @@ export function planCsvTransactionImport(text, existingTransactions, createId, c
     }[invalid.field];
     if (error) { errors.push(`第 ${row._row} 列：${error}`); return; }
 
-    const record = { id:createId(), date, acquisitionType, symbol, quantity, price, fee, importBatchId, importFileFingerprint:fingerprint, sourceRowNumber:row._row, createdAt };
+    const record = { id:createId(), date, acquisitionType, symbol, quantity,
+      price:acquisitionType === 'STOCK_DIVIDEND' ? null : price, fee:acquisitionType === 'STOCK_DIVIDEND' ? 0 : fee, importBatchId, importFileFingerprint:fingerprint, sourceRowNumber:row._row, createdAt };
     const rowSignature = signature(record);
     if (existingSignatures.has(rowSignature) || batchSignatures.has(rowSignature)) duplicateRows.push(row._row);
     batchSignatures.add(rowSignature);

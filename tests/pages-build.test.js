@@ -23,7 +23,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   fs.mkdirSync(output);
   fs.writeFileSync(path.join(output, 'private.csv'), 'stale personal file');
 
-  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')]);
+  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, NODE_PATH:path.join(projectRoot, 'node_modules') } });
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
     'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css',

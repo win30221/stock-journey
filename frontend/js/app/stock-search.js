@@ -5,6 +5,16 @@ import { fetchFinMindData } from '../services/finmind.js';
 const STOCK_CATALOG_CACHE_KEY = 'stock-journey-stock-catalog-v1';
 const STOCK_CATALOG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+export function nextStockOption(index, key, size) {
+  if (!size) return -1;
+  if (index < 0) return key === 'ArrowUp' ? size - 1 : 0;
+  return Math.max(0, Math.min(size - 1, index + (key === 'ArrowUp' ? -1 : 1)));
+}
+export function closeStockOptions(input, list) {
+  if (list) list.hidden = true;
+  input?.setAttribute('aria-expanded', 'false');
+  input?.removeAttribute('aria-activedescendant');
+}
 export function createStockSearch({
   getMarketCaches,
   isTransactionModalOpen,
@@ -97,11 +107,7 @@ export function createStockSearch({
   function closeStockSuggestions() {
     const input = document.querySelector('#transactionSymbol');
     const list = document.querySelector('#transactionStockSuggestions');
-    if (list) list.hidden = true;
-    if (input) {
-      input.setAttribute('aria-expanded', 'false');
-      input.removeAttribute('aria-activedescendant');
-    }
+    closeStockOptions(input, list);
     activeStockSuggestion = -1;
   }
 
@@ -155,17 +161,16 @@ export function createStockSearch({
     input.addEventListener('focus', () => updateStockCombobox(input.value, true));
     input.addEventListener('keydown', event => {
       const options = [...document.querySelectorAll('[data-stock-suggestion]')];
-      if (event.key === 'ArrowDown' && options.length) {
+      if (['ArrowDown', 'ArrowUp'].includes(event.key) && options.length) {
         event.preventDefault();
-        setActiveStockSuggestion(activeStockSuggestion + 1);
-      } else if (event.key === 'ArrowUp' && options.length) {
-        event.preventDefault();
-        setActiveStockSuggestion(activeStockSuggestion < 0 ? options.length - 1 : activeStockSuggestion - 1);
+        if (document.querySelector('#transactionStockSuggestions')?.hidden) updateStockCombobox(input.value, true);
+        setActiveStockSuggestion(nextStockOption(activeStockSuggestion, event.key, options.length));
       } else if (event.key === 'Enter' && activeStockSuggestion >= 0) {
         event.preventDefault();
         chooseStockSuggestion(stockSuggestionRows(input.value)[activeStockSuggestion]);
       } else if (event.key === 'Escape' && !document.querySelector('#transactionStockSuggestions')?.hidden) {
         event.preventDefault();
+        event.stopPropagation?.();
         closeStockSuggestions();
       }
     });

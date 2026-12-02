@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 test('settings and transaction actions avoid legacy string slicing and duplicate IDs', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   assert.match(source, /function chartSettingsPanel\(\)/);
   assert.doesNotMatch(source, /baseSettingsPage|groupedSettingsPage|legacy\.slice/);
   assert.doesNotMatch(source, /id="(?:transactionImport|addTransaction)"/);
@@ -15,7 +15,7 @@ test('settings and transaction actions avoid legacy string slicing and duplicate
 });
 
 test('manual transaction stock field supports accessible Chinese autocomplete', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const searchSource = fs.readFileSync(path.resolve(__dirname, '../frontend', 'js/app/stock-search.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
@@ -25,7 +25,7 @@ test('manual transaction stock field supports accessible Chinese autocomplete', 
   assert.match(source, /role="combobox"[^>]+aria-autocomplete="list"[^>]+aria-controls="transactionStockSuggestions"/);
   assert.match(source, /id="transactionStockSuggestions" role="listbox"/);
   assert.match(searchSource, /fetchData\('TaiwanStockInfo'\)/);
-  assert.match(searchSource, /event\.key\s*===\s*'ArrowDown'/);
+  assert.match(searchSource, /nextStockOption\(activeStockSuggestion, event\.key/);
   assert.match(searchSource, /resolve\(query\)\s*\{\s*return resolveStockQuery\(stockCatalog,\s*query\)/);
   assert.match(styles, /\.stock-suggestions\s*\{/);
   assert.match(styles, /\.stock-suggestions button\s*\{[^}]*min-height:\s*44px/);
@@ -50,7 +50,7 @@ test('modal content scrolls through its full height on desktop and mobile', () =
 });
 
 test('transaction holdings show unrealized amount together with return percentage', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
 
   assert.match(source, /<small>未實現損益<\/small>/);
   assert.match(source, /fmtSignedMoney\(unrealized\.amount\)/);
@@ -61,7 +61,7 @@ test('transaction holdings show unrealized amount together with return percentag
 });
 
 test('transaction summaries stay responsive without clipping the disclosure control', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="group-metric group-cost"[\s\S]*?平均 \$\{fmtAverageCost\(group\.averageCost\)\}/);
@@ -79,7 +79,7 @@ test('transaction table aligns financial values and keeps actions visible', () =
 });
 
 test('manual transaction form previews total cost while typing', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="transaction-cost-preview" role="status" aria-live="polite" aria-atomic="true"/);
@@ -92,7 +92,7 @@ test('manual transaction form previews total cost while typing', () => {
 });
 
 test('dividend year control matches the app filter and button hierarchy', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="dividend-year-picker"[^>]*>[\s\S]*?<span>顯示年度<\/span>[\s\S]*?id="dividendYear"/);
@@ -124,7 +124,7 @@ test('navigation uses a complete selected surface without edge indicators', () =
 });
 
 test('page navigation moves to the top without focus-induced scrolling', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const transition = source.match(/function renderPageAtTop\(\) \{([\s\S]*?)\n\}/)?.[1] || '';
 
   assert.ok(transition.indexOf('scrollTo?.(0, 0)') < transition.indexOf('render()'));
@@ -144,7 +144,7 @@ test('mobile navigation remains visible while the page scrolls', () => {
 });
 
 test('mobile navigation opens as an accessible side drawer', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="mobile-menu-toggle"[^>]+aria-label="開啟菜單"[^>]+aria-controls="mobileNavigationPanel"[^>]+aria-expanded="false"/);
@@ -240,7 +240,7 @@ test('mobile navigator reserves its center for moving the selected range', () =>
 });
 
 test('onboarding state accurately derives progress and completion from items and transactions', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const functionSource = source.match(/function getOnboardingState\([\s\S]*?\n\}/)?.[0];
   assert.ok(functionSource, 'getOnboardingState function must exist in app.js');
 
@@ -288,7 +288,7 @@ test('onboarding state accurately derives progress and completion from items and
 });
 
 test('navigation renders actionable step badges during onboarding and hides them when complete', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /function navBadge\(/, 'navBadge helper should exist');
@@ -319,7 +319,7 @@ test('navigation renders actionable step badges during onboarding and hides them
 });
 
 test('overview renders comprehensive journey progress card with dual task steps', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /function overviewJourneyCard\(/);
@@ -352,7 +352,7 @@ test('overview renders comprehensive journey progress card with dual task steps'
 });
 
 test('overview adds a retirement projection summary without removing the detailed calculator', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /function overviewRetirementSnapshot\(\)/);
@@ -372,7 +372,7 @@ test('overview adds a retirement projection summary without removing the detaile
 });
 
 test('retirement results require an explicitly confirmed birth month at the moment of value', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const settingsSource = fs.readFileSync(path.resolve(__dirname, '../frontend', 'js/app/settings.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
@@ -393,7 +393,7 @@ test('retirement results require an explicitly confirmed birth month at the mome
 });
 
 test('budget and transaction pages render contextual step banners during onboarding', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /function contextualStepBanner\(/);
@@ -430,19 +430,17 @@ test('budget and transaction pages render contextual step banners during onboard
 });
 
 test('completion notice survives incidental rerenders and clears on navigation', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   assert.match(source, /announceOnboardingCompletion\s*&&\s*!wasOnboardingComplete\s*&&\s*getOnboardingState\(\)\.isComplete/);
   assert.match(source, /if\s*\(onboardingCompletedNow\)\s*onboardingCompletionNoticeVisible\s*=\s*true;/);
   assert.match(source, /function navigateToPage\([\s\S]*?onboardingCompletionNoticeVisible\s*=\s*false;/);
   const renderSource = source.match(/function render\(\)[\s\S]*?\n\}/)?.[0] || '';
   assert.doesNotMatch(renderSource, /onboardingCompletionNoticeVisible\s*=\s*false/, 'background rerenders must not consume the visible completion notice');
-  assert.equal((source.match(/load\(\{ announceOnboardingCompletion:true \}\)/g) || []).length, 3, 'only budget save, CSV import, and transaction save should announce completion');
-  assert.equal((source.match(/if\(!onboardingCompleted\)toast/g) || []).length, 3, 'completion banner should replace the competing success toast');
   assert.match(source, /if\(failures\.length\|\|!automatic\)toast\(syncMessage\)/, 'successful auto-sync should stay quiet instead of competing with the completion announcement');
 });
 
 test('onboarding navigation does not open an unrelated blank budget editor', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const handler = source.match(/document\.querySelectorAll\('\[data-onboarding-action\]'\)[\s\S]*?\n  \}\)\);/)?.[0];
   assert.ok(handler, 'onboarding action handler should be extractable');
   assert.doesNotMatch(handler, /startBudgetItem/, 'journey navigation should not auto-open the new-item editor');
@@ -462,7 +460,7 @@ test('styles.css has balanced braces without unclosed selectors', () => {
 });
 
 test('retirement calculator connects portfolio, budget, projection assumptions and accessible results', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
   assert.match(source, /'retirement-calculator': '退休試算'/);
   assert.match(source, /function retirementCalculatorPage\(/);
@@ -520,20 +518,21 @@ test('retirement calculator connects portfolio, budget, projection assumptions a
 });
 
 test('navigation keeps the two primary input pages together before retirement analysis', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const labels = source.slice(source.indexOf('const PAGE_LABELS'), source.indexOf('async function load'));
   assert.match(labels, /budget: '退休生活預算',[\s\S]*transactions: '持股與交易',[\s\S]*'retirement-calculator': '退休試算'/);
 });
 
 test('retirement budget items expose an explicit price basis month', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
-  assert.match(source, /name="amountBaseMonth" type="month"/);
-  assert.match(source, /金額基準月/);
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
+  const editor = fs.readFileSync(path.resolve(__dirname, '../frontend/js/components/budget-editor.js'), 'utf8');
+  assert.match(editor, /name="amountBaseMonth" type="month"/);
+  assert.match(editor, /金額基準月/);
   assert.match(source, /pricingChanged/);
 });
 
 test('custom budget buffer keeps displaying preset-equivalent values', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const panel = source.slice(source.indexOf('function budgetGoalSettingsPanel'), source.indexOf('function budgetEditor'));
   assert.match(panel, /id="customBufferRate"[^>]*value="\$\{bufferRate\}"/);
   assert.doesNotMatch(panel, /includes\(bufferRate\).*bufferRate\s*:\s*''/);

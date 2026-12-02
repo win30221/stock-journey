@@ -1,3 +1,4 @@
+import { closeStockOptions, nextStockOption } from './stock-search.js';
 import { createCancellableTask } from './async-state.js';
 import { calculateStockComparison } from '../domain/comparison.js';
 import { normaliseMarketDividends, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
@@ -233,18 +234,25 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
     input.addEventListener('blur', () => setTimeout(() => {
       if (document.querySelector('#comparisonQuery') !== input) return;
       const list = document.querySelector('#comparisonSuggestions');
-      if (list) list.hidden = true;
-      input.setAttribute('aria-expanded', 'false');
+      closeStockOptions(input, list);
+      activeSuggestion = -1;
     }, 140));
     input.addEventListener('keydown', event => {
       const rows = suggestions();
       if (['ArrowDown', 'ArrowUp'].includes(event.key) && rows.length) {
         event.preventDefault();
-        activeSuggestion = (activeSuggestion + (event.key === 'ArrowDown' ? 1 : rows.length - 1) + rows.length) % rows.length;
+        if (document.querySelector('#comparisonSuggestions')?.hidden) renderSuggestions();
+        activeSuggestion = nextStockOption(activeSuggestion, event.key, rows.length);
         document.querySelectorAll('[data-comparison-option]').forEach((button, index) => button.setAttribute('aria-selected', String(index === activeSuggestion)));
         input.setAttribute('aria-activedescendant', `comparisonOption${activeSuggestion}`);
-      } else if (event.key === 'Enter') { event.preventDefault(); add(activeSuggestion >= 0 ? rows[activeSuggestion] : undefined); }
-      else if (event.key === 'Escape') { document.querySelector('#comparisonSuggestions').hidden = true; input.setAttribute('aria-expanded', 'false'); }
+      } else if (event.key === 'Enter' && input.getAttribute('aria-expanded') === 'true') {
+        event.preventDefault();
+        add(activeSuggestion >= 0 ? rows[activeSuggestion] : undefined);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeStockOptions(input, document.querySelector('#comparisonSuggestions'));
+        activeSuggestion = -1;
+      }
     });
     document.querySelector('#comparisonAdd')?.addEventListener('click', () => add());
     document.querySelectorAll('[data-remove-comparison]').forEach(button => button.addEventListener('click', () => {

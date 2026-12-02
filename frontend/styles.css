@@ -1041,6 +1041,7 @@ td small { display: block; margin-top: 2px; color: var(--subtle); font-size: .75
 .budget-error-summary ul { margin: 4px 0 0; padding-left: 19px; }
 .budget-error-summary button { min-height: 44px; padding: 6px 0; color: inherit; background: transparent; border: 0; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
 .replacement-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; padding: 11px 13px; color: #6d531b; background: #fff9e8; border: 1px solid #ead28d; border-radius: 10px; font-size: .75rem; }
+.replacement-suggestion[hidden] { display: none; }
 .replacement-suggestion span { color: #7c6a42; }
 .text-button { min-height: 40px; padding: 5px 8px; color: var(--blue); background: transparent; border: 0; font-size: .75rem; font-weight: 750; }
 .budget-preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 15px; background: var(--blue-wash); border: 1px solid #c8dcfb; border-radius: 10px; }
@@ -1776,10 +1777,10 @@ header.has-account > div:first-child { min-width: 0; }
 .budget-inflation-setting { display: grid; align-content: start; gap: 4px; }
 .budget-inflation-setting .budget-inflation-controls { margin-top: 8px; }
 /* Keep all three budget preferences on a single row when the desktop has room. */
-@media (min-width: 1121px) {
+@media (min-width: 1221px) {
   .budget-goal-settings .settings-preference-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (min-width: 801px) and (max-width: 1120px) {
+@media (min-width: 801px) and (max-width: 1220px) {
   .budget-inflation-setting { grid-column: 1 / -1; }
   .budget-goal-settings .settings-preference-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
 }
@@ -1916,7 +1917,7 @@ header.has-account > div:first-child { min-width: 0; }
   padding: 2px;
 }
 .budget-target-setting select { min-height: 38px; padding-block: 5px; font-size: .875rem; }
-@media (max-width: 1120px) {
+@media (max-width: 1220px) {
   .budget-goal-settings .budget-inflation-setting { border-inline-start: 0 !important; border-top: 1px solid #dce5ef; }
 }
 @media (max-width: 800px) {

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const vm = require('node:vm');
-const { buildBundle } = require('../scripts/build-static.cjs');
+const { dashboardFixtureSource } = require('./support/dashboard-fixture.cjs');
 
 function deferred() {
   let resolve;
@@ -112,9 +112,7 @@ async function createHarness(t, { fetchData, beforeSave, splitData = async () =>
       state:()=>({busy:marketTask.busy,dataMaintenance,marketSyncInProgress}),
     };
   `;
-  const bundle = buildBundle();
-  assert.match(bundle, /\nload\(\);\s*$/);
-  vm.runInNewContext(bundle.replace(/\nload\(\);\s*$/, footer), sandbox, { filename:'sync-lifecycle.bundle.js' });
+  vm.runInNewContext(dashboardFixtureSource() + footer, sandbox, { filename:'sync-lifecycle.bundle.js' });
   const api = sandbox.__lifecycle;
   t.after(async () => {
     await api.cancel();

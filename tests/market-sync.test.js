@@ -1,19 +1,16 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { buildBundle } = require('../scripts/build-static.cjs');
+const { dashboardFixtureSource } = require('./support/dashboard-fixture.cjs');
 
-const source = buildBundle().replace(
-  /\nload\(\);\s*$/,
-  `\nglobalThis.__marketTest = {
-    marketTargetDate, nextMarketBoundary, missingPriceRetryAfter, isWaitingForTodayClose, marketSyncPlan, symbolNeedsMarketSync, marketSyncSummary, isMarketAutoSyncPaused, marketCacheDisplayRows, trendDailySeries, trendChart, chartTooltip, normaliseTrendTooltipEventLimit, normaliseGainMilestoneInterval, trendSetFrequency, trendSelection, trendIndexAtClientX,
+const source = dashboardFixtureSource() + `\nglobalThis.__marketTest = {
+    marketTargetDate, nextMarketBoundary, missingPriceRetryAfter, isWaitingForTodayClose, marketSyncPlan, symbolNeedsMarketSync, marketSyncSummary, isMarketAutoSyncPaused, marketCacheDisplayRows, trendDailySeries:overviewTrend.trendDailySeries, trendChart, chartTooltip:overviewTrend.chartTooltip, normaliseTrendTooltipEventLimit, normaliseGainMilestoneInterval, trendSetFrequency:overviewTrend.trendSetFrequency, trendSelection:overviewTrend.trendSelection, trendIndexAtClientX:overviewTrend.trendIndexAtClientX,
     setState(nextTransactions, nextCaches, nextTradingDates = []) {
       transactions = nextTransactions;
       marketCaches = nextCaches;
       marketTradingDates = nextTradingDates;
     },
     setPausedUntil(value) { settingsStore.replace({ ...settings, marketAutoSyncPausedUntil: value }); },
-  };`,
-);
+  };`;
 
 const noop = () => {};
 const sandbox = {
