@@ -1840,27 +1840,29 @@ header.has-account > div:first-child { min-width: 0; }
   border-radius: 0;
 }
 .budget-goal-settings .buffer-setting + .buffer-setting { border-inline-start: 1px solid #dce5ef; }
-.budget-goal-settings .buffer-setting:has(.buffer-controls) { container-type: inline-size; }
 .budget-goal-settings .buffer-controls {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .budget-goal-settings .buffer-controls > button {
-  min-width: 36px;
-  min-height: 36px;
-  padding: 4px 7px;
+  box-sizing: border-box;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 7px;
 }
-.budget-goal-settings .buffer-controls label { gap: 8px; }
-@container (max-width: 365px) {
-  .budget-goal-settings .buffer-controls { gap: 3px; }
-  .budget-goal-settings .buffer-controls > button { min-width: 0; padding-inline: 0; }
-  .budget-goal-settings .buffer-controls label { gap: 2px; white-space: nowrap; }
-  .budget-goal-settings .buffer-controls .number-stepper {
-    grid-template-columns: 24px minmax(2ch, 1fr) 24px;
-    width: 78px;
-  }
+.budget-goal-settings .buffer-controls label {
+  flex: 0 0 auto;
+  gap: 6px;
+  white-space: nowrap;
 }
 .budget-goal-settings .number-stepper {
   grid-template-columns: 32px minmax(3ch, 1fr) 32px;
