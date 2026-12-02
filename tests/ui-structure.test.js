@@ -436,7 +436,6 @@ test('completion notice survives incidental rerenders and clears on navigation',
   assert.match(source, /function navigateToPage\([\s\S]*?onboardingCompletionNoticeVisible\s*=\s*false;/);
   const renderSource = source.match(/function render\(\)[\s\S]*?\n\}/)?.[0] || '';
   assert.doesNotMatch(renderSource, /onboardingCompletionNoticeVisible\s*=\s*false/, 'background rerenders must not consume the visible completion notice');
-  assert.match(source, /if\(failures\.length\|\|!automatic\)toast\(syncMessage\)/, 'successful auto-sync should stay quiet instead of competing with the completion announcement');
 });
 
 test('onboarding navigation does not open an unrelated blank budget editor', () => {

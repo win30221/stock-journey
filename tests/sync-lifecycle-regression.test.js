@@ -267,6 +267,7 @@ test('automatic sync repairs caches previously marked complete with only yesterd
   const prices = harness.calls.filter(call => call.dataset === 'TaiwanStockPrice');
   assert.equal(prices.length, 1);
   assert.equal(prices[0].start, '2026-09-04');
+  assert.deepEqual(harness.notices, [], 'a successful automatic sync preserves the current user notification');
   assert.equal(harness.calls.some(call => call.dataset === 'TaiwanStockDividend'), false);
 });
 
