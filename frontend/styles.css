@@ -1840,19 +1840,24 @@ header.has-account > div:first-child { min-width: 0; }
   border-radius: 0;
 }
 .budget-goal-settings .buffer-setting + .buffer-setting { border-inline-start: 1px solid #dce5ef; }
+.budget-goal-settings .buffer-setting:has(.buffer-controls) { container-type: inline-size; }
 .budget-goal-settings .buffer-controls {
+  --buffer-preset-size: 44px;
+  --buffer-stepper-width: 96px;
+  --buffer-stepper-side: 28px;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
 }
 .budget-goal-settings .buffer-controls > button {
   box-sizing: border-box;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  flex: 0 0 var(--buffer-preset-size);
+  width: var(--buffer-preset-size);
+  height: var(--buffer-preset-size);
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -1861,8 +1866,39 @@ header.has-account > div:first-child { min-width: 0; }
 }
 .budget-goal-settings .buffer-controls label {
   flex: 0 0 auto;
-  gap: 6px;
+  gap: 4px;
   white-space: nowrap;
+}
+.budget-goal-settings .buffer-controls .number-stepper {
+  grid-template-columns: var(--buffer-stepper-side) minmax(0, 1fr) var(--buffer-stepper-side);
+  width: var(--buffer-stepper-width);
+  height: var(--buffer-preset-size);
+}
+.budget-goal-settings .buffer-controls .number-stepper input,
+.budget-goal-settings .buffer-controls .number-stepper-button {
+  min-height: 0;
+  height: 100%;
+}
+@container (max-width: 340px) {
+  .budget-goal-settings .buffer-controls {
+    --buffer-preset-size: 36px;
+    --buffer-stepper-width: 86px;
+    --buffer-stepper-side: 25px;
+    gap: 4px;
+  }
+  .budget-goal-settings .buffer-controls label { gap: 3px; }
+}
+@container (max-width: 290px) {
+  .budget-goal-settings .buffer-controls {
+    --buffer-preset-size: 30px;
+    --buffer-stepper-width: 76px;
+    --buffer-stepper-side: 22px;
+    gap: 3px;
+  }
+  .budget-goal-settings .buffer-controls label { gap: 2px; }
+}
+@container (max-width: 250px) {
+  .budget-goal-settings .buffer-controls { flex-wrap: wrap; justify-content: flex-start; }
 }
 .budget-goal-settings .number-stepper {
   grid-template-columns: 32px minmax(3ch, 1fr) 32px;
