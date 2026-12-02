@@ -1781,6 +1781,7 @@ header.has-account > div:first-child { min-width: 0; }
 }
 @media (min-width: 801px) and (max-width: 1120px) {
   .budget-inflation-setting { grid-column: 1 / -1; }
+  .budget-goal-settings .settings-preference-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
 }
 .budget-inflation-copy { display: grid; gap: 4px; min-width: 0; }
 .budget-inflation-copy label { color: #526177; font-size: .75rem; font-weight: 750; }
@@ -1833,7 +1834,7 @@ header.has-account > div:first-child { min-width: 0; }
   background: #fafcfe;
 }
 .budget-goal-settings .buffer-setting {
-  padding: 14px 16px;
+  padding: 10px 12px 8px;
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -1853,11 +1854,12 @@ header.has-account > div:first-child { min-width: 0; }
 }
 .budget-goal-settings .buffer-controls label { gap: 8px; }
 @container (max-width: 365px) {
-  .budget-goal-settings .buffer-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .budget-goal-settings .buffer-controls label {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: 1fr auto auto;
+  .budget-goal-settings .buffer-controls { gap: 3px; }
+  .budget-goal-settings .buffer-controls > button { min-width: 0; padding-inline: 0; }
+  .budget-goal-settings .buffer-controls label { gap: 2px; white-space: nowrap; }
+  .budget-goal-settings .buffer-controls .number-stepper {
+    grid-template-columns: 24px minmax(2ch, 1fr) 24px;
+    width: 78px;
   }
 }
 .budget-goal-settings .number-stepper {
