@@ -52,19 +52,24 @@ export function validateBackupPayload(data, expectedSchemaVersion, acquisitionTy
     const value=data.settings[key];
     if (value != null && !(isFiniteNumber(value) && Number(value)>=min && Number(value)<=max)) throw Error(`設定中的${label}錯誤`);
   });
-  if (data.settings.retirementCurrentAge != null && data.settings.retirementTargetAge != null && Number(data.settings.retirementTargetAge)<=Number(data.settings.retirementCurrentAge)) throw Error('設定中的退休年齡必須大於目前年齡');
+  // Schema 3 automatic projections still carry the former manual retirement target.
+  const automatic = data.settings.retirementBirthMonthConfirmed === true && isYearMonth(data.settings.retirementBirthMonth);
+  if (!automatic && data.settings.retirementCurrentAge != null && data.settings.retirementTargetAge != null && Number(data.settings.retirementTargetAge)<=Number(data.settings.retirementCurrentAge)) throw Error('設定中的退休年齡必須大於目前年齡');
   if (data.settings.retirementTargetAge != null && !Number.isInteger(Number(data.settings.retirementTargetAge))) throw Error('設定中的退休年齡必須是整數');
   if (data.settings.retirementLifeExpectancy != null && !Number.isInteger(Number(data.settings.retirementLifeExpectancy))) throw Error('設定中的預估壽命必須是整數');
   if (data.settings.retirementBirthMonth != null && !isYearMonth(data.settings.retirementBirthMonth)) throw Error('設定中的出生年月格式錯誤');
   if (data.settings.retirementBirthMonthConfirmed != null && typeof data.settings.retirementBirthMonthConfirmed !== 'boolean') throw Error('設定中的出生年月確認狀態錯誤');
   if (data.settings.retirementBirthMonthConfirmed === true && !isYearMonth(data.settings.retirementBirthMonth)) throw Error('已確認的出生年月格式錯誤');
-  if (data.settings.retirementLifeExpectancy != null && data.settings.retirementTargetAge != null && Number(data.settings.retirementLifeExpectancy)<=Number(data.settings.retirementTargetAge)) throw Error('設定中的預估壽命必須大於退休年齡');
+  if (!automatic && data.settings.retirementLifeExpectancy != null && data.settings.retirementTargetAge != null && Number(data.settings.retirementLifeExpectancy)<=Number(data.settings.retirementTargetAge)) throw Error('設定中的預估壽命必須大於退休年齡');
+  if (data.budgetPlans.length > 1) throw Error('每份資料僅能有一份退休計畫');
+  const plan = data.budgetPlans[0];
   data.budgetPlans.forEach((plan, index) => {
     const prefix = `退休計畫第 ${index + 1} 筆`;
     if (plan.selectedTarget != null && !['NEEDS_ONLY', 'NEEDS_AND_WANTS'].includes(plan.selectedTarget)) throw Error(`${prefix}目標類型錯誤`);
     if (plan.bufferRateBps != null && !(isFiniteNumber(plan.bufferRateBps) && Number(plan.bufferRateBps) >= 0 && Number(plan.bufferRateBps) <= 5000)) throw Error(`${prefix}緩衝比例錯誤`);
   });
   data.budgetItems.forEach((item, index) => {
+    if (!plan || (item.planId != null && item.planId !== plan.id)) throw Error('預算項目缺少對應退休計畫');
     const prefix = `退休預算第 ${index + 1} 筆`;
     if (!BACKUP_BUDGET_BUCKETS.has(item.bucket)) throw Error(`${prefix}生活層級錯誤`);
     if (!String(item.name || '').trim() || String(item.name).length > 40) throw Error(`${prefix}項目名稱錯誤`);
@@ -81,4 +86,10 @@ export function validateBackupPayload(data, expectedSchemaVersion, acquisitionTy
     if (item.adjustForInflation !== undefined && typeof item.adjustForInflation !== 'boolean') throw Error(`${prefix}通膨調整設定錯誤`);
   });
   return data;
+}
+
+export function readBackupPayload(input, schemaVersion, acquisitionTypes) {
+  const data = validateBackupPayload(input, schemaVersion, acquisitionTypes);
+  if (!data.budgetItems.some(item => item.planId == null)) return data;
+  return { ...data, budgetItems:data.budgetItems.map(item => ({ ...item, planId:item.planId ?? data.budgetPlans[0].id })) };
 }

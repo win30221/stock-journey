@@ -1,3 +1,4 @@
+import { normaliseMarketDividends, readMarketCache, DIVIDEND_CACHE_VERSION } from './js/domain/dividends.js';
 import { normaliseSplitEvents, splitAdjustedQuantity, splitAdjustedPrice, splitCoverageComplete } from './js/domain/splits.js';
 import { createComparisonPage } from './js/app/comparison-page.js';
 import { ACQUISITIONS, APP_VERSION, BACKUP_SCHEMA_VERSION, MARKET_DATA_READY_MINUTES, MARKET_RETRY_BASE_MINUTES, TREND_EVENT_MARKER_SETTINGS } from './js/lib/constants.js';
@@ -7,7 +8,7 @@ import { calculateTransactionCost, calculateUnrealizedReturn } from './js/domain
 import { ageAtYearMonth, calculateAnnualBudget, calculateBudgetSummaryAt, calculateRetirementProjection, inferBirthMonth, isYearMonth } from './js/domain/retirement.js';
 import { calculatePortfolioSnapshot } from './js/app/portfolio-model.js';
 import { checkedThrough, createMarketSyncPlan, dateMin, dividendKey, firstMarketDate, lastMarketDate, mergeRows } from './js/domain/market.js';
-import { validateBackupPayload } from './js/domain/backup.js';
+import { readBackupPayload } from './js/domain/backup.js';
 import { planCsvTransactionImport } from './js/domain/transaction-import.js';
 import { createStockSearch } from './js/app/stock-search.js';
 import { budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readLocalPersonalData } from './js/repositories/browser.js';
@@ -202,7 +203,7 @@ async function hydrateBrowserData({ announceOnboardingCompletion = false } = {},
     ]);
     if(loadDataRevision!==dataRevision)return false;
     transactions = savedTransactions;
-    marketCaches = savedMarketCaches;
+    marketCaches = savedMarketCaches.map(readMarketCache);
     stockSearch.refreshKnownCatalog();
     budgetPlans = savedBudgetPlans;
     budgetItems = savedBudgetItems;
@@ -396,7 +397,7 @@ async function syncMarket(options = {}) {
         const plan=marketSyncPlan(symbol,target,!automatic),existing=plan.cache,attemptedAt=new Date().toISOString();
         const [priceResult,dividendResult]=await Promise.allSettled([
           plan.priceNeeded?fetchFinMindData('TaiwanStockPrice',symbol,plan.priceStart,target,{signal:task.signal}):Promise.resolve(null),
-          plan.dividendNeeded?fetchFinMindData('TaiwanStockDividend',symbol,plan.dividendStart,target,{signal:task.signal}):Promise.resolve(null),
+          plan.dividendNeeded?fetchFinMindData('TaiwanStockDividend',symbol,plan.dividendStart,'2100-01-01',{signal:task.signal}):Promise.resolve(null),
         ]);
         task.check();
         const failedParts=[];
@@ -425,13 +426,7 @@ async function syncMarket(options = {}) {
           }
         } else if(plan.priceNeeded)failedParts.push(`價格：${priceResult.reason?.message||'同步失敗'}`);
         if(plan.dividendNeeded && dividendResult.status==='fulfilled') {
-          const incoming=dividendResult.value.map((row,index)=>({
-            id:`${symbol}-${row.CashExDividendTradingDate||''}-${row.CashDividendPaymentDate||''}-${row.AnnouncementDate||row.date||index}`,
-            cash:Number(row.CashEarningsDistribution||0),stock:Number(row.StockEarningsDistribution||0),
-            exDate:row.CashExDividendTradingDate||null,paymentDate:row.CashDividendPaymentDate||null,announcementDate:row.AnnouncementDate||row.date||null,
-          })).filter(row=>row.cash>0||row.stock>0);
-          // Full-window replacement also removes corrected or cancelled announcements.
-          dividends=mergeRows([],incoming,dividendKey);
+          dividends = mergeRows([], normaliseMarketDividends(dividendResult.value), dividendKey);
           dividendCoverageFrom=plan.dividendStart;dividendCheckedThrough=target;
         } else if(plan.dividendNeeded)failedParts.push(`股息：${dividendResult.reason?.message||'同步失敗'}`);
         const info=infoBySymbol.get(symbol)||{};
@@ -440,7 +435,7 @@ async function syncMarket(options = {}) {
         const retryAfter = !failedParts.length ? null : onlyMissingTargetPrice
           ? missingPriceRetryAfter(target, retryCount)
           : new Date(Date.now()+Math.min(60,MARKET_RETRY_BASE_MINUTES*2**Math.max(0,retryCount-1))*60000).toISOString();
-        const next={...existing,id:`finmind:${symbol}`,symbol,prices,dividends,splits,splitCheckedThrough,splitError,name:info.stock_name||existing.name||null,securityType:info.type||existing.securityType||null,source:'FINMIND',priceCoverageFrom,priceCheckedThrough,dividendCoverageFrom,dividendCheckedThrough,lastAttemptAt:attemptedAt,lastSuccessAt:failedParts.length?existing.lastSuccessAt||null:attemptedAt,syncedAt:failedParts.length?existing.syncedAt||null:attemptedAt,syncStatus:failedParts.length?(prices.length?'PARTIAL':'ERROR'):'READY',syncErrors:failedParts,retryCount,retryAfter};
+        const next={...existing,id:`finmind:${symbol}`,symbol,prices,dividends,splits,splitCheckedThrough,splitError,name:info.stock_name||existing.name||null,securityType:info.type||existing.securityType||null,source:'FINMIND',dividendSchemaVersion:plan.dividendNeeded && dividendResult.status === 'fulfilled' ? DIVIDEND_CACHE_VERSION : existing.dividendSchemaVersion,priceCoverageFrom,priceCheckedThrough,dividendCoverageFrom,dividendCheckedThrough,lastAttemptAt:attemptedAt,lastSuccessAt:failedParts.length?existing.lastSuccessAt||null:attemptedAt,syncedAt:failedParts.length?existing.syncedAt||null:attemptedAt,syncStatus:failedParts.length?(prices.length?'PARTIAL':'ERROR'):'READY',syncErrors:failedParts,retryCount,retryAfter};
         task.check();
         await marketCacheRepository.save(next);
         task.check();
@@ -1770,7 +1765,7 @@ function backupTransaction(transaction) { const { id, date, acquisitionType, sym
 async function backup(){if(dataMaintenance)return;const saved=await Promise.all([chartSettingsAutosave.flush(),projectionAutosave.flush()]);if(saved.includes(false))return;await settingsStore.whenIdle();const orderedItems=normalisedBudgetItems();download(JSON.stringify({schemaVersion:BACKUP_SCHEMA_VERSION,exportedAt:new Date().toISOString(),appVersion:APP_VERSION,transactions:transactions.map(backupTransaction),settings:backupSettings(),budgetPlans,budgetItems:orderedItems},null,2),`stock-portfolio-backup-${today()}.json`,'application/json');toast('備份檔已下載');}
 async function restore(file) {
   try {
-    const data=validateBackupPayload(JSON.parse(await file.text()),BACKUP_SCHEMA_VERSION,Object.keys(ACQUISITIONS));
+    const data=readBackupPayload(JSON.parse(await file.text()),BACKUP_SCHEMA_VERSION,Object.keys(ACQUISITIONS));
     if(!await confirmDestructive({title:'以備份覆蓋目前資料？',description:cloudUser?'備份會取代目前登入帳號的資料，其他裝置重新載入後也會套用。':'目前瀏覽器中的資料會先被清除，再還原備份內容。',details:[`備份含 ${data.transactions.length} 筆交易紀錄。`,'建議先匯出目前資料，以免遺失。'],confirmLabel:'覆蓋並還原'})) return;
     const restoredSettings=normaliseSettings({ ...data.settings, id:'default', monthlyExpenseTarget:0 }, { asOfMonth:currentYearMonth(), resetMarketSync:true });
     await replaceDataSafely(async()=>{

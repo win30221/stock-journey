@@ -1,5 +1,6 @@
 import { createCancellableTask } from './async-state.js';
-import { calculateStockComparison, normaliseComparisonDividends } from '../domain/comparison.js';
+import { calculateStockComparison } from '../domain/comparison.js';
+import { normaliseMarketDividends, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
 import { normaliseSplitEvents } from '../domain/splits.js';
 import { escapeHtml } from '../lib/format.js';
 import { shiftDate } from '../lib/date.js';
@@ -99,8 +100,9 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
           progress = `取得 ${stock.symbol} 每日價格${mode !== 'price' ? '與股息' : ''}（${caches.length + 1} / ${stocks.length}）`;
           repaint();
           const cached = [...sessionCaches, ...getCaches()].find(cache => cache.symbol === stock.symbol && cache.priceCoverageFrom <= from && cache.priceCheckedThrough >= through);
-          // Portfolio caches use an older dividend shape; only reuse this page's full snapshots.
-          const dividendCache = sessionCaches.find(cache => cache.symbol === stock.symbol);
+          const dividendCache = [...sessionCaches, ...getCaches()].find(cache =>
+            cache.symbol === stock.symbol && cache.dividendSchemaVersion === DIVIDEND_CACHE_VERSION &&
+            cache.dividendCoverageFrom <= from && cache.dividendCheckedThrough >= target);
           const hasPrice = Boolean(cached && cached.priceCoverageFrom <= from && cached.priceCheckedThrough >= through);
           const hasDiv = Boolean(dividendCache && dividendCache.dividendCheckedThrough >= target);
           const needPrice = !hasPrice;
@@ -117,7 +119,7 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
           let dividendCheckedThrough = dividendCache?.dividendCheckedThrough || null;
           if (needDiv) {
             if (!Array.isArray(divRows)) throw Error('股息資料格式錯誤，請重新比較。');
-            dividends = normaliseComparisonDividends(divRows);
+            dividends = normaliseMarketDividends(divRows);
             // Include announced record dates beyond the chart end; filter by ex-date in the domain.
             dividendCoverageFrom = '1990-01-01';
             dividendCheckedThrough = target;
@@ -132,6 +134,7 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
             splitCheckedThrough: verifiedThrough,
             dividends,
             dividendCoverageFrom,
+            dividendSchemaVersion:dividendCheckedThrough ? DIVIDEND_CACHE_VERSION : null,
             dividendCheckedThrough,
           });
         }

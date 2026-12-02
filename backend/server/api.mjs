@@ -1,5 +1,5 @@
 import { verifyGoogleCredential } from './google-auth.mjs';
-import { validateBackupPayload } from '../../frontend/js/domain/backup.js';
+import { readBackupPayload } from '../../frontend/js/domain/backup.js';
 import { ACQUISITIONS, BACKUP_SCHEMA_VERSION } from '../../frontend/js/lib/constants.js';
 
 const SESSION_COOKIE = '__Host-sj_session';
@@ -69,10 +69,10 @@ export function validateAccountData(data) {
     || !Array.isArray(data.settings) || data.settings.length > 1
     || data.settings.some(value => !value || value.id !== 'default')) throw apiError(400, '帳號資料格式錯誤');
   try {
-    validateBackupPayload({ ...data, schemaVersion:BACKUP_SCHEMA_VERSION, settings:data.settings[0] || {} }, BACKUP_SCHEMA_VERSION, Object.keys(ACQUISITIONS));
-    if (data.budgetPlans.length > 1) throw Error('每個帳號僅能有一份退休計畫');
-    const planIds = new Set(data.budgetPlans.map(plan => plan.id));
-    if (data.budgetItems.some(item => !planIds.has(item.planId))) throw Error('預算項目缺少對應退休計畫');
+    const validated = readBackupPayload({
+      ...data, schemaVersion:BACKUP_SCHEMA_VERSION, settings:data.settings[0] || {},
+    }, BACKUP_SCHEMA_VERSION, Object.keys(ACQUISITIONS));
+    data = { ...data, budgetItems:validated.budgetItems };
   } catch (error) {
     throw apiError(400, error.message);
   }

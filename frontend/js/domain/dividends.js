@@ -1,4 +1,23 @@
 import { quantityAtDate, splitFactor, splitCoverageComplete } from './splits.js';
+export const DIVIDEND_CACHE_VERSION = 2;
+
+export function normaliseMarketDividends(rows) {
+  return rows.map(row => ({
+    cash:Number(row.cash ?? (Number(row.CashEarningsDistribution || 0) + Number(row.CashStatutorySurplus || 0))),
+    stock:Number(row.stock ?? (Number(row.StockEarningsDistribution || 0) + Number(row.StockStatutorySurplus || 0))),
+    exDate:row.exDate || row.CashExDividendTradingDate || null,
+    stockExDate:row.stockExDate || row.StockExDividendTradingDate || null,
+    paymentDate:row.paymentDate || row.CashDividendPaymentDate || null,
+    announcementDate:row.announcementDate || row.AnnouncementDate || row.date || null,
+  })).filter(event => event.cash > 0 || event.stock > 0);
+}
+
+export function readMarketCache(cache) {
+  if (cache.dividendSchemaVersion === DIVIDEND_CACHE_VERSION) return cache;
+  // Old records discarded surplus amounts. Fresh source data is required.
+  return { ...cache, dividends:[], dividendCheckedThrough:null, dividendCoverageFrom:null };
+}
+
 function transactionQuantityIndex(transactions, marketCaches = []) {
   const bySymbol = new Map();
   transactions.forEach(row => { const rows=bySymbol.get(row.symbol)||[]; rows.push(row); bySymbol.set(row.symbol,rows); });
@@ -76,14 +95,14 @@ export function calculateProjectedAnnualDividends({ transactions, marketCaches, 
 export function calculateStockDividendChecks(transactions, marketCaches) {
   const quantities = transactionQuantityIndex(transactions, marketCaches);
   const priceDates = priceDateIndex(marketCaches);
-  const events = marketCaches.flatMap(cache => (cache.dividends || []).filter(dividend => Number(dividend.stock) > 0 && dividend.exDate).map(dividend => ({ ...dividend, symbol:cache.symbol })));
+  const events = marketCaches.flatMap(cache => (cache.dividends || []).filter(dividend => Number(dividend.stock) > 0 && (dividend.stockExDate || (!Object.hasOwn(dividend, 'stockExDate') && dividend.exDate))).map(dividend => ({ ...dividend, symbol:cache.symbol })));
   return events.map(event => {
-    const eligibleDate = previousDateFromIndex(priceDates, event.symbol, event.exDate);
+    const date = event.stockExDate || event.exDate;
+    const eligibleDate = previousDateFromIndex(priceDates, event.symbol, date);
     return {
-      event,
-      eligibleDate,
-      matching:transactions.find(row => row.acquisitionType === 'STOCK_DIVIDEND' && row.symbol === event.symbol && row.date === event.exDate),
-      expected:(eligibleDate ? quantityFromIndex(quantities, event.symbol, eligibleDate) * splitFactor(quantities.splits.get(event.symbol), eligibleDate, event.exDate) : 0) * Number(event.stock) / 10,
+      event, eligibleDate,
+      matching:transactions.find(row => row.acquisitionType === 'STOCK_DIVIDEND' && row.symbol === event.symbol && row.date === date),
+      expected:(eligibleDate ? quantityFromIndex(quantities, event.symbol, eligibleDate) * splitFactor(quantities.splits.get(event.symbol), eligibleDate, date) : 0) * Number(event.stock) / 10,
     };
   });
 }
