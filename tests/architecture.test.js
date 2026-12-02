@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const projectRoot = path.resolve(__dirname, '../frontend');
 const domainFiles = fs.readdirSync(path.join(projectRoot, 'js/domain'))
   .filter(name => name.endsWith('.js')).map(name => `js/domain/${name}`);
-const portableFiles = [...domainFiles, 'js/app/settings.js', 'js/app/portfolio-model.js', 'js/app/async-state.js'];
+const portableFiles = [...domainFiles, 'js/app/settings.js', 'js/app/portfolio-model.js', 'js/app/async-state.js', 'js/app/import-transactions.js', 'js/app/backup-export.js'];
 const portableUtilities = new Set(['js/lib/constants.js', 'js/lib/date.js', 'js/lib/format.js', 'js/lib/csv.js']);
 
 test('portable modules cannot import the renderer, browser storage or network adapters', () => {

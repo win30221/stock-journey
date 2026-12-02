@@ -1,4 +1,4 @@
-import { addImportedRecords, patchStoredRecord, clearRecords, getAllRecords, removeRecord, removeRecords, replaceAllRecords, saveRecord, saveRecords } from '../lib/storage.js';
+import { readCollections, addImportedRecords, patchStoredRecord, clearRecords, getAllRecords, removeRecord, removeRecords, replaceAllRecords, saveRecord, saveRecords } from '../lib/storage.js';
 
 let cloudDataStore = null;
 const pendingPersonalWrites = new Set();
@@ -21,10 +21,11 @@ export function useCloudDataStore(store) {
   cloudDataStore = store;
 }
 
-export async function readLocalPersonalData() {
-  const names = ['transactions', 'settings', 'budgetPlans', 'budgetItems'];
-  const values = await Promise.all(names.map(name => getAllRecords(name)));
-  return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+export function readLocalPersonalData() {
+  return readCollections(['transactions', 'settings', 'budgetPlans', 'budgetItems']);
+}
+export function readPersonalBackup() {
+  return cloudDataStore ? cloudDataStore.readBackup() : readLocalPersonalData();
 }
 
 function createBrowserRepository(storeName) {
@@ -59,7 +60,6 @@ export async function replaceBrowserData(data) {
     try { await clearRecords('marketCache'); }
     catch (cacheError) { return { cacheError }; }
     return {};
-
   }
   return replaceAllRecords({
     transactions:data.transactions || [],

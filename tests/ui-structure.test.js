@@ -528,7 +528,7 @@ test('retirement budget items expose an explicit price basis month', () => {
   const editor = fs.readFileSync(path.resolve(__dirname, '../frontend/js/components/budget-editor.js'), 'utf8');
   assert.match(editor, /name="amountBaseMonth" type="month"/);
   assert.match(editor, /金額基準月/);
-  assert.match(source, /pricingChanged/);
+  assert.match(source, /budgetItemBaseMonthForSave\(item, existing, currentYearMonth\(\)\)/);
 });
 
 test('custom budget buffer keeps displaying preset-equivalent values', () => {

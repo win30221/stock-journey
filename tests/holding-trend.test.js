@@ -110,8 +110,8 @@ test('disposing a chart removes active drag listeners and cancels queued preview
 test('chart extraction preserves settings page and backup settings boundaries', t => {
   const f = setup(t);
   assert.match(f.run('chartSettingsPanel()'), /資產走勢顯示內容/);
-  assert.equal(f.run('backupSettings().gainMilestoneInterval'), f.run('normaliseGainMilestoneInterval(settings.gainMilestoneInterval)'));
-  assert.equal(f.run('backupSettings().trendTooltipEventLimit'), f.run('normaliseTrendTooltipEventLimit(settings.trendTooltipEventLimit)'));
+  assert.equal(f.run('backupSettings(settings, currentYearMonth()).gainMilestoneInterval'), f.run('normaliseGainMilestoneInterval(settings.gainMilestoneInterval)'));
+  assert.equal(f.run('backupSettings(settings, currentYearMonth()).trendTooltipEventLimit'), f.run('normaliseTrendTooltipEventLimit(settings.trendTooltipEventLimit)'));
 });
 
 test('holding dialog opens for one transaction and Escape closes it without changing home selection', t => {

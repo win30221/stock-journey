@@ -4,12 +4,13 @@
 
 ## 開發與驗證
 
-專案不需要安裝套件，使用 Node.js 執行以下指令（連線版驗證版本為 24.14.1）：
+開發與建置使用 Node.js 24。在專案根目錄執行以下指令。
 
 ```sh
-node scripts/build-static.cjs
-node --test
-node scripts/build-static.cjs --check
+npm ci
+npm run build
+npm test
+npm run check
 git diff --check
 ```
 
@@ -19,7 +20,7 @@ git diff --check
 
 正式網址統一為 [stock-journey.pages.dev](https://stock-journey.pages.dev/#overview)。既有 Pages 專案從 `main` 自動部署；其他分支不自動發布預覽。D1 沿用既有資料庫。
 
-執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布 HTML、CSS、最新 bundle 與頁面提供下載的公開範例 CSV，不複製其他個人檔案。建置會清空重建 `dist/`，請勿在其中存放資料。本機模式改為直接開啟 frontend/index.html。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
+執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布 HTML、CSS、最新 bundle 與頁面提供下載的公開範例 CSV，不複製其他個人檔案。建置會清空重建 `dist/`，請勿在其中存放資料。GitHub Pages 使用 `node scripts/build-pages.cjs --local` 產生 `dist-local/`。兩種建置使用相同的公開檔案清單。下載後也可直接開啟 `frontend/index.html`。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
 
 建立專案、自動部署與資料搬移步驟見 [Cloudflare Pages 部署指南](docs/cloudflare-pages.md)。
 
@@ -29,8 +30,8 @@ git diff --check
 - `backend/server/`、`backend/migrations/`：API、登入與 D1 SQL。
 - `functions/`：Cloudflare Pages 路由轉接。
 
-- `frontend/app.js`：畫面、事件、資料載入與市場同步流程。
-- `frontend/js/app/`：共用設定 store、投資摘要模型、非同步作業控制與股票搜尋。
+- `frontend/app.js` 啟動 `frontend/js/app/dashboard.js`。後者協調畫面、事件、資料載入與市場同步。
+- `frontend/js/app/` 包含設定 store、投資摘要、可取消的 CSV 匯入流程與股票搜尋。
 - `frontend/js/domain/`：投資、配息、退休、趨勢及匯入驗證邏輯。
 - `frontend/js/components/`：對話框、確認視窗與提示元件。
 - `frontend/js/services/`、`frontend/js/repositories/`、`frontend/js/lib/`：市場 API、本機資料存取與共用工具。
@@ -48,7 +49,7 @@ git diff --check
 
 ## 驗證範圍
 
-自動測試涵蓋市場資料修訂、同步取消、清除與還原、設定儲存競爭、交易驗證、鍵盤互動、趨勢快取，以及原生模組與靜態產物。互動測試使用模擬 DOM，不等同於實際瀏覽器的排版與操作驗收。
+自動測試涵蓋市場資料修訂、同步取消、清除與還原、設定儲存競爭、交易驗證、鍵盤互動、趨勢快取，以及原生模組與靜態產物。`npm run test:browser` 會建置兩種模式，以 Chromium 操作預算、交易、還原與帳號狀態。首次使用可執行 `npx playwright-core install chromium --only-shell`，或以 `CHROME_PATH` 指向現有 Chrome。測試使用獨立瀏覽器環境與模擬行情、帳號資料。
 
 ## 股票分割與比較
 

@@ -1,0 +1,207 @@
+const { before, after, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright-core');
+
+const root = path.resolve(__dirname, '../..');
+const types = { 'index.html':'text/html', 'app.bundle.js':'application/javascript', 'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv' };
+let browser, server, origin;
+
+before(async () => {
+  browser = await chromium.launch({ executablePath:process.env.CHROME_PATH || undefined, args:['--disable-dev-shm-usage'] });
+  server = http.createServer(async (request, response) => {
+    const [, mode, name] = new URL(request.url, 'http://localhost').pathname.split('/');
+    const file = name || 'index.html';
+    if (!['dist', 'dist-local'].includes(mode) || !Object.hasOwn(types, file)) {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      const asset = await fs.readFile(path.join(root, mode, file));
+      response.writeHead(200, { 'Content-Type':types[file]+'; charset=utf-8' }).end(asset);
+    } catch { response.writeHead(500).end(); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+});
+
+async function newPage(t) {
+  const context = await browser.newContext({ viewport:{ width:1360, height:900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await page.route('https://api.finmindtrade.com/**', route => {
+    const dataset = new URL(route.request().url()).searchParams.get('dataset');
+    const catalog = ['0050', '0056', '0057'].map(stock_id => ({ stock_id, stock_name:'測試基金'+stock_id, type:'twse' }));
+    return route.fulfill({ json:{ status:200, data:dataset === 'TaiwanStockInfo' ? catalog : [] } });
+  });
+  t.after(async () => { await context.close(); assert.deepEqual(errors, []); });
+  return page;
+}
+function navigate(page, route) { return page.locator(`aside button[data-page="${route}"]`).click(); }
+async function exportBackup(page) {
+  const pending = page.waitForEvent('download');
+  await page.locator('#backup').click();
+  const download = await pending;
+  return JSON.parse(await fs.readFile(await download.path(), 'utf8'));
+}
+
+test('budget preferences preserve draft controls and navigation restores the unsubmitted item', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#budget');
+  await page.locator('#startBudget').click();
+  const name = page.locator('#budgetName');
+  const amount = page.locator('#budgetAmount');
+  await name.fill('餐費');
+  await amount.fill('18000');
+  await amount.evaluate(el => { window.initialAmount = el; });
+  assert.equal(await page.locator('#replacementSuggestion').isVisible(), false);
+  await page.locator('[data-buffer-rate="10"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-buffer-rate="10"]').getAttribute('aria-pressed') === 'true');
+  await page.locator('#budgetTargetMode').selectOption('NEEDS_ONLY');
+  assert.ok(await amount.evaluate(el => el === window.initialAmount));
+  await page.locator('#budgetAdjustForInflation').uncheck();
+  await navigate(page, 'settings');
+  await navigate(page, 'budget');
+  assert.equal(await name.inputValue(), '餐費');
+  assert.equal(await amount.inputValue(), '18000');
+  assert.equal(await page.locator('#budgetAdjustForInflation').isChecked(), false);
+  await name.fill('手機');
+  await page.locator('#useReplacementMode').click();
+  await page.locator('#budgetReplacementCycle').fill('0.5');
+  await page.locator('#budgetItemForm button[type="submit"]').click();
+  await page.locator('[data-budget-edit]').first().waitFor();
+  await navigate(page, 'settings');
+  const data = await exportBackup(page);
+  assert.equal(data.budgetItems.length, 1);
+  assert.equal(data.budgetItems[0].replacementCycleYears, 0.5);
+  assert.equal(data.budgetItems[0].adjustForInflation, false);
+  assert.equal(data.budgetPlans[0].bufferRateBps, 1000);
+  assert.equal(data.budgetPlans[0].selectedTarget, 'NEEDS_ONLY');
+});
+
+test('transaction and comparison autocomplete close cleanly and stock dividends disable both steppers', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#transactions');
+  await page.locator('[data-add-transaction]').first().click();
+  const symbol = page.locator('#transactionSymbol');
+  await symbol.fill('005');
+  await page.locator('[data-stock-suggestion]').first().waitFor();
+  await symbol.press('ArrowDown');
+  await symbol.press('ArrowDown');
+  await symbol.press('Enter');
+  assert.equal(await symbol.inputValue(), '0056');
+  await page.evaluate(() => { location.hash = '#budget'; });
+  await page.locator('#startBudget').waitFor();
+  await navigate(page, 'transactions');
+  assert.equal(await symbol.inputValue(), '0056');
+  await page.locator('#transactionType').selectOption('STOCK_DIVIDEND');
+  for (const id of ['transactionPrice', 'transactionFee']) {
+    assert.ok(await page.locator('#'+id).isDisabled());
+    assert.equal(await page.locator('.number-stepper').filter({ has:page.locator('#'+id) }).locator('button:disabled').count(), 2);
+  }
+  await page.locator('#cancelTransaction').click();
+  await navigate(page, 'stock-comparison');
+  const query = page.locator('#comparisonQuery');
+  await query.fill('005');
+  await page.locator('[data-comparison-option]').first().waitFor();
+  await query.press('ArrowUp');
+  assert.match(await query.getAttribute('aria-activedescendant'), /2$/);
+  await query.press('Escape');
+  await query.press('Enter');
+  assert.equal(await page.locator('[data-remove-comparison]').count(), 0);
+  assert.equal(await query.getAttribute('aria-activedescendant'), null);
+  await query.press('ArrowDown');
+  await query.press('Enter');
+  assert.equal(await page.locator('[data-remove-comparison="0050"]').count(), 1);
+});
+
+test('opening the local HTML restores and re-exports an older budget and confirmed birth month', async t => {
+  const page = await newPage(t);
+  const url = pathToFileURL(path.join(root, 'frontend/index.html')).href;
+  await page.goto(url+'#settings');
+  const backup = { schemaVersion:3, transactions:[], settings:{ id:'default', retirementBirthMonth:'1961-02',
+    retirementBirthMonthConfirmed:true, retirementCurrentAge:65, retirementTargetAge:60, retirementInflationRate:2 },
+    budgetPlans:[{id:'plan', selectedTarget:'NEEDS_ONLY', bufferRateBps:500}],
+    budgetItems:[{id:'living', bucket:'NEED', name:'固定租金', calculationMode:'RECURRING', frequency:'MONTHLY',
+      occurrenceAmount:18000, amountBaseMonth:'2026-01', adjustForInflation:false}] };
+  await page.locator('#restore').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
+  await page.locator('[data-confirm-accept]').click();
+  await page.waitForFunction(() => Boolean(localStorage.getItem('srd-file-fallback:active')));
+  await page.reload();
+  const restored = await exportBackup(page);
+  assert.equal(restored.settings.retirementBirthMonth, '1961-02');
+  assert.equal(restored.settings.retirementInflationRate, 2);
+  assert.equal(restored.budgetItems[0].planId, 'plan');
+  assert.equal(restored.budgetItems[0].adjustForInflation, false);
+});
+
+test('cloud mode keeps a device cache clear and invalid projection input out of the account snapshot', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = { transactions:[],settings:[{ ...createDefaultSettings(), retirementBirthMonth:'1961-02',retirementBirthMonthConfirmed:true }],
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}], budgetItems:[] };
+  const writes = [];
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test-user',name:'測試帳號',email:'test@example.test'}}}));
+  await page.route('**/api/data', route => {
+    if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON());
+    return route.fulfill({json:{ revision:writes.length+1, data:writes.at(-1)?.data || data }});
+  });
+  await page.goto(origin+'/dist/#settings');
+  await page.locator('#clearMarket').click();
+  await page.locator('[data-confirm-accept]').click();
+  await page.getByText(/市場快取已清除/).first().waitFor();
+  await navigate(page, 'retirement-calculator');
+  const contribution = page.locator('[name="monthlyContribution"]');
+  await contribution.fill('1');
+  await contribution.fill('');
+  assert.equal(await contribution.getAttribute('aria-invalid'), 'true');
+  assert.match(await page.locator('#retirementProjectionResult').innerText(), /請修正/);
+  assert.match(await page.locator('#accountSaveStatus').innerText(), /尚未儲存/);
+  await navigate(page, 'settings');
+  assert.doesNotMatch(await page.locator('#accountSaveStatus').innerText(), /儲存中/);
+  assert.deepEqual(writes, []);
+});
+
+test('a late CSV cannot restore cleared trades and two tabs cannot commit the same file twice', async t => {
+  const page = await newPage(t);
+  const second = await page.context().newPage();
+  const url = origin+'/dist-local/#transactions';
+  const file = { name:'trades.csv',mimeType:'text/csv',buffer:Buffer.from(
+    'date,acquisition_type,symbol,quantity,price,fee\n2026-04-01,MANUAL_BUY,0050,10,100,0') };
+  async function selectFile(tab) {
+    const chooser = tab.waitForEvent('filechooser');
+    await tab.locator('[data-transaction-import]').first().click();
+    await (await chooser).setFiles(file);
+  }
+  await page.goto(url);
+  await page.locator('[data-transaction-import]').first().waitFor();
+  await second.goto(url);
+  await Promise.all([selectFile(page), selectFile(second)]);
+  await Promise.any([page, second].map(tab => tab.getByText(/這份 CSV 已匯入過/).first().waitFor()));
+  await navigate(page, 'settings');
+  assert.equal((await exportBackup(page)).transactions.length, 1);
+  await navigate(page, 'transactions');
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = function () {
+      return new Promise(resolve => { window.finishReading = () => resolve(read.call(this)); });
+    };
+  });
+  await selectFile(page);
+  await page.waitForFunction(() => typeof window.finishReading === 'function');
+  await navigate(page, 'settings');
+  await page.locator('#clearAll').click();
+  await page.locator('[data-confirm-accept]').click();
+  await page.getByText(/資料已清除|全部資料已清除|已清除所有資料/).first().waitFor();
+  await page.evaluate(() => window.finishReading());
+  assert.equal((await exportBackup(page)).transactions.length, 0);
+});

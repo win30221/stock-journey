@@ -98,6 +98,17 @@ async function indexedTransaction(storeNames, mode, action) {
   return result;
 }
 
+export async function readCollections(names) {
+  if (await storageBackend() === 'local') {
+    return withLocalWrite(() => Object.fromEntries(names.map(name => [name, localRead(name)])));
+  }
+  const database = await openDb();
+  const tx = database.transaction(names, 'readonly');
+  const reads = names.map(name => requestResult(tx.objectStore(name).getAll()));
+  const [values] = await Promise.all([Promise.all(reads), transactionDone(tx)]);
+  return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+}
+
 export async function getAllRecords(name) {
   if (await storageBackend() === 'local') return localRead(name);
   const database = await openDb();

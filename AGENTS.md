@@ -4,11 +4,11 @@
 
 ## 分工
 
-- `frontend/app.js` 是目前的瀏覽器入口、畫面與操作協調層，有啟動副作用；不得從可重用模組或伺服器程式匯入。
+- `frontend/app.js` 呼叫 `frontend/js/app/dashboard.js` 的 `startDashboard()`。畫面與事件由 dashboard 協調，兩者都屬瀏覽器端。
 - `frontend/js/domain/` 放計算與驗證規則。不得依賴 DOM、瀏覽器儲存、網路或畫面層。
 - `frontend/js/app/portfolio-model.js` 組合畫面所需資料；輸入日期與資料，輸出資料，不產生 HTML、不讀取本機儲存。
 - `frontend/js/app/settings.js` 管理預設值、舊設定正規化及設定 store。設定寫入走 `settingsStore.save()`；載入／還原走 `replace()`，並遵守寫入排隊與 revision 檢查。
-- `frontend/js/app/async-state.js` 管理取消與自動儲存。`frontend/js/app/stock-search.js`、`frontend/js/components/` 目前仍屬瀏覽器 UI 層。
+- `frontend/js/app/async-state.js` 管理取消、寫入排隊與自動儲存。`import-transactions.js` 接收資料介面與確認函式，負責 CSV 去重與提交。`frontend/js/app/stock-search.js`、`frontend/js/components/` 目前仍屬瀏覽器 UI 層。
 - `frontend/js/repositories/` 與 `frontend/js/services/` 是資料與外部服務介面。核心透過參數接收介面，勿直接匯入特定瀏覽器實作。
 
 ## 修改原則
@@ -28,13 +28,16 @@
 在專案根目錄執行：
 
 ```sh
-node scripts/build-static.cjs
-node --test
-node scripts/build-static.cjs --check
+npm ci
+npm run build
+npm test
+npm run check
+npx playwright-core install chromium --only-shell
+npm run test:browser
 git diff --check
 ```
 
-`frontend/app.bundle.js` 是產物，只能透過建置更新。新增執行時模組時更新 `scripts/build-static.cjs` 的來源清單。發布樣式／腳本變更時更新 `frontend/index.html` 版本參數。
+`frontend/app.bundle.js` 是產物，只能透過建置更新。esbuild 從入口的 ESM 匯入自動追蹤執行時模組。發布樣式／腳本變更時更新 `frontend/index.html` 版本參數。
 
 測試集中在 `tests/`，共用環境在 `tests/support/`。計算或儲存語意變更補對應行為回歸；不要只用字串斷言取代行為驗證。`architecture.test.js` 檢查可重用模組的依賴及無瀏覽器匯入能力。
 

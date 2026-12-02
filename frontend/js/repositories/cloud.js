@@ -91,6 +91,11 @@ export function createCloudDataStore({ request, onWriteState = () => {} }) {
 
   return {
     repository,
+    async readBackup() {
+      await writes;
+      // Export the latest committed account data without advancing the editing revision.
+      return (await request('/api/data')).data;
+    },
     patchRecord(name, fallback, changes) {
       return mutate(data => {
         const index = data[name].findIndex(record => record.id === fallback.id);

@@ -632,6 +632,9 @@
       return queue;
     }
     return {
+      get hasScheduled() {
+        return Boolean(pending);
+      },
       get hasPending() {
         return Boolean(pending) || inFlight > 0;
       },
@@ -1498,6 +1501,203 @@
     return { cache, historyStart, dividendHistoryStart, priceNeeded, dividendNeeded, priceStart: dateMin(priceStart, target), dividendStart: dividendHistoryStart };
   }
 
+  // js/domain/budget-items.js
+  function orderedBudgetItems(items) {
+    return items.map((item, index) => ({ item, index })).sort((a, b) => {
+      const aBucket = a.item.bucket === "NEED" ? 0 : 1, bBucket = b.item.bucket === "NEED" ? 0 : 1;
+      const aOrder = a.item.sortOrder != null && Number.isFinite(Number(a.item.sortOrder)) ? Number(a.item.sortOrder) : a.index;
+      const bOrder = b.item.sortOrder != null && Number.isFinite(Number(b.item.sortOrder)) ? Number(b.item.sortOrder) : b.index;
+      return aBucket - bBucket || aOrder - bOrder || a.index - b.index;
+    }).map((row) => row.item);
+  }
+  function normaliseBudgetItems(items, asOfMonth) {
+    const positions = { NEED: 0, WANT: 0 };
+    return orderedBudgetItems(items).map((item) => {
+      const bucket = item.bucket === "NEED" ? "NEED" : "WANT";
+      const timestampMonth = String(item.updatedAt || item.createdAt || "").slice(0, 7);
+      const amountBaseMonth = [item.amountBaseMonth, timestampMonth].find(isYearMonth) || asOfMonth;
+      return { ...item, bucket, sortOrder: positions[bucket]++, amountBaseMonth };
+    });
+  }
+  function budgetItemBaseMonthForSave(item, existing, asOfMonth) {
+    const pricingDefaults = { occurrenceAmount: "", calculationMode: "RECURRING", frequency: "MONTHLY", intervalCount: "1", replacementCycleYears: "4" };
+    const pricingChanged = existing && Object.keys(pricingDefaults).some((key) => String(existing[key] ?? pricingDefaults[key]) !== String(item[key] ?? pricingDefaults[key]));
+    return pricingChanged && item.amountBaseMonth === existing.amountBaseMonth ? asOfMonth : item.amountBaseMonth;
+  }
+
+  // js/app/settings.js
+  function createDefaultSettings() {
+    return {
+      id: "default",
+      monthlyExpenseTarget: 0,
+      dividendDateBasis: "PAYMENT_DATE",
+      retirementBirthMonth: null,
+      retirementBirthMonthConfirmed: false,
+      retirementCurrentAge: 40,
+      retirementTargetAge: 60,
+      retirementLifeExpectancy: 90,
+      retirementOtherMonthlyIncome: 0,
+      retirementMonthlyContribution: 0,
+      retirementAnnualReturnRate: 6,
+      retirementInflationRate: 2,
+      retirementWithdrawalRate: 0,
+      retirementSaleWithdrawalRateVersion: 1,
+      trendTooltipEventLimit: 3,
+      showTotalAsset: true,
+      showTotalReturn: true,
+      gainMilestoneInterval: 1e6,
+      ...Object.fromEntries(TREND_EVENT_MARKER_SETTINGS.map(({ id }) => [id, true])),
+      lastSuccessfulMarketSyncDate: null,
+      lastMarketSyncAttemptDate: null,
+      marketAutoSyncPausedUntil: null
+    };
+  }
+  function normaliseProjectionSetting(value, fallback, minimum, maximum) {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(minimum, Math.min(maximum, number)) : fallback;
+  }
+  function normaliseGainMilestoneInterval(value) {
+    const parsed = Math.round(Number(value));
+    return Number.isFinite(parsed) ? Math.max(1e4, Math.min(1e8, parsed)) : 1e6;
+  }
+  function normaliseTrendTooltipEventLimit(value) {
+    const parsed = Math.floor(Number(value));
+    return Number.isFinite(parsed) ? Math.max(1, Math.min(20, parsed)) : 3;
+  }
+  function normaliseTrendEventMarkerSettings(source) {
+    return Object.fromEntries(TREND_EVENT_MARKER_SETTINGS.map(({ id }) => [id, source?.[id] ?? true]));
+  }
+  function normaliseSettings(source, { asOfMonth, resetMarketSync = false } = {}) {
+    if (!isYearMonth(asOfMonth)) throw new TypeError("normaliseSettings requires a valid asOfMonth (YYYY-MM).");
+    const saved = source || {}, defaults = createDefaultSettings();
+    const legacyAge = normaliseProjectionSetting(saved.retirementCurrentAge, defaults.retirementCurrentAge, 18, 79);
+    const hasBirthMonth = isYearMonth(saved.retirementBirthMonth);
+    const birthMonth = hasBirthMonth ? saved.retirementBirthMonth : inferBirthMonth(legacyAge, asOfMonth);
+    return {
+      ...defaults,
+      ...saved,
+      id: saved.id || defaults.id,
+      monthlyExpenseTarget: saved.monthlyExpenseTarget ?? defaults.monthlyExpenseTarget,
+      dividendDateBasis: saved.dividendDateBasis || defaults.dividendDateBasis,
+      retirementBirthMonth: birthMonth,
+      retirementBirthMonthConfirmed: saved.retirementBirthMonthConfirmed === true && hasBirthMonth,
+      retirementCurrentAge: ageAtYearMonth(birthMonth, asOfMonth) ?? legacyAge,
+      retirementTargetAge: normaliseProjectionSetting(saved.retirementTargetAge, defaults.retirementTargetAge, 19, 90),
+      retirementLifeExpectancy: normaliseProjectionSetting(saved.retirementLifeExpectancy, defaults.retirementLifeExpectancy, 20, 110),
+      retirementOtherMonthlyIncome: normaliseProjectionSetting(saved.retirementOtherMonthlyIncome, 0, 0, 1e7),
+      retirementMonthlyContribution: normaliseProjectionSetting(saved.retirementMonthlyContribution, 0, 0, 1e7),
+      retirementAnnualReturnRate: normaliseProjectionSetting(saved.retirementAnnualReturnRate, defaults.retirementAnnualReturnRate, 0, 20),
+      retirementInflationRate: normaliseProjectionSetting(saved.retirementInflationRate ?? defaults.retirementInflationRate, defaults.retirementInflationRate, 0, 10),
+      retirementWithdrawalRate: saved.retirementSaleWithdrawalRateVersion === 1 ? normaliseProjectionSetting(saved.retirementWithdrawalRate, 0, 0, 10) : 0,
+      retirementSaleWithdrawalRateVersion: 1,
+      trendTooltipEventLimit: normaliseTrendTooltipEventLimit(saved.trendTooltipEventLimit),
+      showTotalAsset: saved.showTotalAsset ?? true,
+      showTotalReturn: saved.showTotalReturn ?? true,
+      gainMilestoneInterval: normaliseGainMilestoneInterval(saved.gainMilestoneInterval),
+      ...normaliseTrendEventMarkerSettings(saved),
+      lastSuccessfulMarketSyncDate: resetMarketSync ? null : saved.lastSuccessfulMarketSyncDate || null,
+      lastMarketSyncAttemptDate: resetMarketSync ? null : saved.lastMarketSyncAttemptDate || null,
+      marketAutoSyncPausedUntil: resetMarketSync ? null : saved.marketAutoSyncPausedUntil || null
+    };
+  }
+  function createSettingsStore({ repository, initialSettings = createDefaultSettings() }) {
+    let snapshot = { ...initialSettings }, revision = 0, queue = Promise.resolve();
+    const listeners = /* @__PURE__ */ new Set();
+    function replace(nextSnapshot) {
+      snapshot = { ...nextSnapshot };
+      revision++;
+      const published = snapshot, publishedRevision = revision;
+      for (const listener of [...listeners]) {
+        try {
+          listener(published, publishedRevision);
+        } catch (error) {
+          console.error("Settings subscriber failed:", error);
+        }
+      }
+      return published;
+    }
+    return {
+      getSnapshot: () => snapshot,
+      getRevision: () => revision,
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      save(patch) {
+        const changes = { ...patch };
+        const write = queue.then(async () => {
+          const next = { ...snapshot, ...changes };
+          await repository.save(next);
+          return replace(next);
+        });
+        queue = write.catch(() => {
+        });
+        return write;
+      },
+      replace,
+      async whenIdle() {
+        let pending;
+        do {
+          pending = queue;
+          await pending;
+        } while (pending !== queue);
+      }
+    };
+  }
+
+  // js/app/backup-export.js
+  var personalSettings = [
+    "id",
+    "dividendDateBasis",
+    "retirementBirthMonth",
+    "retirementBirthMonthConfirmed",
+    "retirementCurrentAge",
+    "retirementTargetAge",
+    "retirementLifeExpectancy",
+    "retirementOtherMonthlyIncome",
+    "retirementMonthlyContribution",
+    "retirementAnnualReturnRate",
+    "retirementInflationRate",
+    "retirementWithdrawalRate",
+    "retirementSaleWithdrawalRateVersion",
+    "trendTooltipEventLimit",
+    "showTotalAsset",
+    "showTotalReturn",
+    "gainMilestoneInterval",
+    ...TREND_EVENT_MARKER_SETTINGS.map((setting) => setting.id)
+  ];
+  function backupSettings(source, asOfMonth) {
+    const values = normaliseSettings(source, { asOfMonth });
+    return Object.fromEntries(personalSettings.map((key) => [key, values[key]]));
+  }
+  function backupTransaction(transaction) {
+    const {
+      id,
+      date,
+      acquisitionType,
+      symbol,
+      quantity,
+      price,
+      fee,
+      importFileFingerprint = null,
+      importBatchId,
+      sourceRowNumber,
+      createdAt
+    } = transaction;
+    return { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint, importBatchId, sourceRowNumber, createdAt };
+  }
+  function createBackup(data, { asOfMonth, exportedAt }) {
+    return {
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      appVersion: APP_VERSION,
+      exportedAt,
+      transactions: data.transactions.map(backupTransaction),
+      settings: backupSettings(data.settings[0], asOfMonth),
+      budgetPlans: data.budgetPlans,
+      budgetItems: normaliseBudgetItems(data.budgetItems, asOfMonth)
+    };
+  }
+
   // js/domain/backup.js
   var SAFE_ID = /^[A-Za-z0-9:_-]{1,100}$/;
   var BACKUP_BUDGET_BUCKETS = /* @__PURE__ */ new Set(["NEED", "WANT"]);
@@ -1720,6 +1920,24 @@
     return { fingerprint, duplicateFile: false, records, errors, duplicateRows };
   }
 
+  // js/app/import-transactions.js
+  function createCsvImporter({ queue, list, commit, createId, confirmPlan }) {
+    return async function importTransactions2(readText, generation = queue.generation) {
+      const text = await readText();
+      return queue.enqueue(async () => {
+        const existing = await list();
+        if (generation !== queue.generation) return;
+        const plan = planCsvTransactionImport(text, existing, createId);
+        if (plan.duplicateFile) return { duplicate: true };
+        if (!plan.records.length) throw Error(plan.errors.join("\n") || "CSV 沒有可匯入的交易");
+        if ((plan.errors.length || plan.duplicateRows.length) && !await confirmPlan(plan)) return;
+        if (generation !== queue.generation) return;
+        if (!await commit(plan.records)) return { duplicate: true };
+        return { count: plan.records.length, skipped: plan.errors.length };
+      }, generation);
+    };
+  }
+
   // js/lib/storage.js
   var DB_NAME = "stock-retirement-dashboard";
   var DB_VERSION = 2;
@@ -1827,6 +2045,16 @@
     await transactionDone(transaction);
     return result;
   }
+  async function readCollections(names) {
+    if (await storageBackend() === "local") {
+      return withLocalWrite(() => Object.fromEntries(names.map((name) => [name, localRead(name)])));
+    }
+    const database = await openDb();
+    const tx = database.transaction(names, "readonly");
+    const reads = names.map((name) => requestResult(tx.objectStore(name).getAll()));
+    const [values] = await Promise.all([Promise.all(reads), transactionDone(tx)]);
+    return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+  }
   async function getAllRecords(name) {
     if (await storageBackend() === "local") return localRead(name);
     const database = await openDb();
@@ -1930,10 +2158,11 @@
   function useCloudDataStore(store) {
     cloudDataStore = store;
   }
-  async function readLocalPersonalData() {
-    const names = ["transactions", "settings", "budgetPlans", "budgetItems"];
-    const values = await Promise.all(names.map((name) => getAllRecords(name)));
-    return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+  function readLocalPersonalData() {
+    return readCollections(["transactions", "settings", "budgetPlans", "budgetItems"]);
+  }
+  function readPersonalBackup() {
+    return cloudDataStore ? cloudDataStore.readBackup() : readLocalPersonalData();
   }
   function createBrowserRepository(storeName) {
     const local = {
@@ -2069,6 +2298,10 @@
     }
     return {
       repository,
+      async readBackup() {
+        await writes;
+        return (await request("/api/data")).data;
+      },
       patchRecord(name, fallback, changes) {
         return mutate((data) => {
           const index = data[name].findIndex((record) => record.id === fallback.id);
@@ -2304,126 +2537,6 @@
         previousKeys = keys;
       }
       return value;
-    };
-  }
-
-  // js/app/settings.js
-  function createDefaultSettings() {
-    return {
-      id: "default",
-      monthlyExpenseTarget: 0,
-      dividendDateBasis: "PAYMENT_DATE",
-      retirementBirthMonth: null,
-      retirementBirthMonthConfirmed: false,
-      retirementCurrentAge: 40,
-      retirementTargetAge: 60,
-      retirementLifeExpectancy: 90,
-      retirementOtherMonthlyIncome: 0,
-      retirementMonthlyContribution: 0,
-      retirementAnnualReturnRate: 6,
-      retirementInflationRate: 2,
-      retirementWithdrawalRate: 0,
-      retirementSaleWithdrawalRateVersion: 1,
-      trendTooltipEventLimit: 3,
-      showTotalAsset: true,
-      showTotalReturn: true,
-      gainMilestoneInterval: 1e6,
-      ...Object.fromEntries(TREND_EVENT_MARKER_SETTINGS.map(({ id }) => [id, true])),
-      lastSuccessfulMarketSyncDate: null,
-      lastMarketSyncAttemptDate: null,
-      marketAutoSyncPausedUntil: null
-    };
-  }
-  function normaliseProjectionSetting(value, fallback, minimum, maximum) {
-    const number = Number(value);
-    return Number.isFinite(number) ? Math.max(minimum, Math.min(maximum, number)) : fallback;
-  }
-  function normaliseGainMilestoneInterval(value) {
-    const parsed = Math.round(Number(value));
-    return Number.isFinite(parsed) ? Math.max(1e4, Math.min(1e8, parsed)) : 1e6;
-  }
-  function normaliseTrendTooltipEventLimit(value) {
-    const parsed = Math.floor(Number(value));
-    return Number.isFinite(parsed) ? Math.max(1, Math.min(20, parsed)) : 3;
-  }
-  function normaliseTrendEventMarkerSettings(source) {
-    return Object.fromEntries(TREND_EVENT_MARKER_SETTINGS.map(({ id }) => [id, source?.[id] ?? true]));
-  }
-  function normaliseSettings(source, { asOfMonth, resetMarketSync = false } = {}) {
-    if (!isYearMonth(asOfMonth)) throw new TypeError("normaliseSettings requires a valid asOfMonth (YYYY-MM).");
-    const saved = source || {}, defaults = createDefaultSettings();
-    const legacyAge = normaliseProjectionSetting(saved.retirementCurrentAge, defaults.retirementCurrentAge, 18, 79);
-    const hasBirthMonth = isYearMonth(saved.retirementBirthMonth);
-    const birthMonth = hasBirthMonth ? saved.retirementBirthMonth : inferBirthMonth(legacyAge, asOfMonth);
-    return {
-      ...defaults,
-      ...saved,
-      id: saved.id || defaults.id,
-      monthlyExpenseTarget: saved.monthlyExpenseTarget ?? defaults.monthlyExpenseTarget,
-      dividendDateBasis: saved.dividendDateBasis || defaults.dividendDateBasis,
-      retirementBirthMonth: birthMonth,
-      retirementBirthMonthConfirmed: saved.retirementBirthMonthConfirmed === true && hasBirthMonth,
-      retirementCurrentAge: ageAtYearMonth(birthMonth, asOfMonth) ?? legacyAge,
-      retirementTargetAge: normaliseProjectionSetting(saved.retirementTargetAge, defaults.retirementTargetAge, 19, 90),
-      retirementLifeExpectancy: normaliseProjectionSetting(saved.retirementLifeExpectancy, defaults.retirementLifeExpectancy, 20, 110),
-      retirementOtherMonthlyIncome: normaliseProjectionSetting(saved.retirementOtherMonthlyIncome, 0, 0, 1e7),
-      retirementMonthlyContribution: normaliseProjectionSetting(saved.retirementMonthlyContribution, 0, 0, 1e7),
-      retirementAnnualReturnRate: normaliseProjectionSetting(saved.retirementAnnualReturnRate, defaults.retirementAnnualReturnRate, 0, 20),
-      retirementInflationRate: normaliseProjectionSetting(saved.retirementInflationRate ?? defaults.retirementInflationRate, defaults.retirementInflationRate, 0, 10),
-      retirementWithdrawalRate: saved.retirementSaleWithdrawalRateVersion === 1 ? normaliseProjectionSetting(saved.retirementWithdrawalRate, 0, 0, 10) : 0,
-      retirementSaleWithdrawalRateVersion: 1,
-      trendTooltipEventLimit: normaliseTrendTooltipEventLimit(saved.trendTooltipEventLimit),
-      showTotalAsset: saved.showTotalAsset ?? true,
-      showTotalReturn: saved.showTotalReturn ?? true,
-      gainMilestoneInterval: normaliseGainMilestoneInterval(saved.gainMilestoneInterval),
-      ...normaliseTrendEventMarkerSettings(saved),
-      lastSuccessfulMarketSyncDate: resetMarketSync ? null : saved.lastSuccessfulMarketSyncDate || null,
-      lastMarketSyncAttemptDate: resetMarketSync ? null : saved.lastMarketSyncAttemptDate || null,
-      marketAutoSyncPausedUntil: resetMarketSync ? null : saved.marketAutoSyncPausedUntil || null
-    };
-  }
-  function createSettingsStore({ repository, initialSettings = createDefaultSettings() }) {
-    let snapshot = { ...initialSettings }, revision = 0, queue = Promise.resolve();
-    const listeners = /* @__PURE__ */ new Set();
-    function replace(nextSnapshot) {
-      snapshot = { ...nextSnapshot };
-      revision++;
-      const published = snapshot, publishedRevision = revision;
-      for (const listener of [...listeners]) {
-        try {
-          listener(published, publishedRevision);
-        } catch (error) {
-          console.error("Settings subscriber failed:", error);
-        }
-      }
-      return published;
-    }
-    return {
-      getSnapshot: () => snapshot,
-      getRevision: () => revision,
-      subscribe(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      save(patch) {
-        const changes = { ...patch };
-        const write = queue.then(async () => {
-          const next = { ...snapshot, ...changes };
-          await repository.save(next);
-          return replace(next);
-        });
-        queue = write.catch(() => {
-        });
-        return write;
-      },
-      replace,
-      async whenIdle() {
-        let pending;
-        do {
-          pending = queue;
-          await pending;
-        } while (pending !== queue);
-      }
     };
   }
 
@@ -3166,7 +3279,29 @@
   var dataRevision = 0;
   var loadQueue = Promise.resolve();
   var personalCommands = createDataWriteQueue();
+  var importTransactions = createCsvImporter({
+    queue: personalCommands,
+    list: transactionRepository.list,
+    commit: addTransactionImport,
+    createId: uid,
+    confirmPlan(plan) {
+      const warnings = [...plan.errors];
+      if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join("、")} 列與既有或同檔交易完全相同`);
+      return confirm(`${warnings.slice(0, 5).join("\n")}
+仍要匯入 ${plan.records.length} 筆有效資料嗎？`);
+    }
+  });
   var cloudUser = null;
+  var deviceSyncState = {};
+  function marketSyncState() {
+    return cloudUser ? deviceSyncState : settings;
+  }
+  async function saveMarketSyncState(patch) {
+    if (!cloudUser) return saveSettingsPatch(patch);
+    const state = { ...deviceSyncState, ...patch, id: `sync-status:${cloudUser.id}` };
+    await marketCacheRepository.save(state);
+    deviceSyncState = state;
+  }
   var accountStore = null;
   var accountMenuCleanup = null;
   var logoutInProgress = false;
@@ -3359,7 +3494,8 @@
       ]);
       if (loadDataRevision !== dataRevision) return false;
       transactions = savedTransactions;
-      marketCaches = savedMarketCaches.map(readMarketCache);
+      deviceSyncState = cloudUser ? savedMarketCaches.find((row) => row.id === `sync-status:${cloudUser.id}`) || {} : {};
+      marketCaches = savedMarketCaches.filter((row) => row.symbol).map(readMarketCache);
       stockSearch.refreshKnownCatalog();
       budgetPlans = savedBudgetPlans;
       budgetItems = savedBudgetItems;
@@ -3371,7 +3507,7 @@
         await budgetItemRepository.removeMany(starterItems.map((item) => item.id));
         budgetItems = budgetItems.filter((item) => item.isStarter !== true);
       }
-      const normalisedItems = normalisedBudgetItems();
+      const normalisedItems = normaliseBudgetItems(budgetItems, currentYearMonth());
       const currentById = new Map(budgetItems.map((item) => [item.id, item]));
       const changedItems = normalisedItems.filter((item) => Number(currentById.get(item.id)?.sortOrder) !== item.sortOrder || currentById.get(item.id)?.amountBaseMonth !== item.amountBaseMonth);
       if (changedItems.length) await budgetItemRepository.saveMany(changedItems);
@@ -3427,7 +3563,7 @@
     return !cache?.retryAfter || new Date(cache.retryAfter) <= now;
   }
   function isMarketAutoSyncPaused(now = /* @__PURE__ */ new Date()) {
-    return Boolean(settings.marketAutoSyncPausedUntil) && new Date(settings.marketAutoSyncPausedUntil) > now;
+    return Boolean(marketSyncState().marketAutoSyncPausedUntil) && new Date(marketSyncState().marketAutoSyncPausedUntil) > now;
   }
   function symbolNeedsMarketSync(symbol, target = marketTargetDate(), now = /* @__PURE__ */ new Date()) {
     const cache = cacheFor(symbol), earliest = earliestTransactionDate(symbol), priceFrom = cache?.priceCoverageFrom || firstMarketDate(cache);
@@ -3582,7 +3718,7 @@
         const target = marketTargetDate(), allSymbols = [...new Set(transactions.map((row) => row.symbol))];
         const symbols = automatic ? allSymbols.filter((symbol) => symbolNeedsMarketSync(symbol, target)) : allSymbols;
         if (!symbols.length) return;
-        if (!automatic && settings.marketAutoSyncPausedUntil) await saveSettingsPatch({ marketAutoSyncPausedUntil: null });
+        if (!automatic && marketSyncState().marketAutoSyncPausedUntil) await saveMarketSyncState({ marketAutoSyncPausedUntil: null });
         task.check();
         let completed = 0;
         const failures = [];
@@ -3661,7 +3797,7 @@
           completed++;
         }
         task.check();
-        await saveSettingsPatch({ marketAutoSyncPausedUntil: null, lastMarketSyncAttemptDate: today(), lastSuccessfulMarketSyncDate: failures.length ? settings.lastSuccessfulMarketSyncDate : today() });
+        await saveMarketSyncState({ marketAutoSyncPausedUntil: null, lastMarketSyncAttemptDate: today(), lastSuccessfulMarketSyncDate: failures.length ? marketSyncState().lastSuccessfulMarketSyncDate : today() });
         task.check();
         const closeNote = isWaitingForTodayClose() ? "；今日資料約 17:30 後更新" : "";
         const syncMessage = failures.length ? `完成，但 ${failures.length} 檔有資料未更新，系統稍後重試` : `已${automatic ? "自動" : ""}同步 ${symbols.length} 檔市場資料${closeNote}`;
@@ -3714,21 +3850,6 @@
   }
   function projectionMonthlyContribution() {
     return normaliseProjectionSetting(settings.retirementMonthlyContribution, 0, 0, 1e7);
-  }
-  function orderedBudgetItems(items = budgetItems) {
-    return items.map((item, index) => ({ item, index })).sort((a, b) => {
-      const aBucket = a.item.bucket === "NEED" ? 0 : 1, bBucket = b.item.bucket === "NEED" ? 0 : 1;
-      const aOrder = a.item.sortOrder != null && Number.isFinite(Number(a.item.sortOrder)) ? Number(a.item.sortOrder) : a.index;
-      const bOrder = b.item.sortOrder != null && Number.isFinite(Number(b.item.sortOrder)) ? Number(b.item.sortOrder) : b.index;
-      return aBucket - bBucket || aOrder - bOrder || a.index - b.index;
-    }).map((row) => row.item);
-  }
-  function normalisedBudgetItems(items = budgetItems) {
-    const positions = { NEED: 0, WANT: 0 };
-    return orderedBudgetItems(items).map((item) => {
-      const bucket = item.bucket === "NEED" ? "NEED" : "WANT", sortOrder = positions[bucket]++, timestampMonth = String(item.updatedAt || item.createdAt || "").slice(0, 7), amountBaseMonth = isYearMonth(item.amountBaseMonth) ? item.amountBaseMonth : isYearMonth(timestampMonth) ? timestampMonth : currentYearMonth();
-      return { ...item, bucket, sortOrder, amountBaseMonth };
-    });
   }
   function budgetItemCard(item, index, total) {
     const annual = currentAnnualBudget(item), monthly = annual / 12, bucket = item.bucket === "NEED" ? "基本需要" : "品質想要";
@@ -3797,7 +3918,7 @@
     return `目前基本需要 ${fmt(summary.needsAnnual / 12)}；${summary.plan?.selectedTarget === "NEEDS_ONLY" ? "不含品質想要" : "含品質想要與安全緩衝"}。`;
   }
   function livingBudgetPage() {
-    const summary = budgetSummary(), plan = summary.plan, ordered = orderedBudgetItems(), needs = ordered.filter((item) => item.bucket === "NEED"), wants = ordered.filter((item) => item.bucket === "WANT");
+    const summary = budgetSummary(), plan = summary.plan, ordered = orderedBudgetItems(budgetItems), needs = ordered.filter((item) => item.bucket === "NEED"), wants = ordered.filter((item) => item.bucket === "WANT");
     const hasItems = budgetItems.length > 0;
     const undo = budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : "";
     const listSection = (bucket, title, items) => {
@@ -3862,7 +3983,7 @@
   }
   function accountSaveLabel() {
     if (page === "retirement-calculator" && projectionInvalid) return "試算條件尚未儲存";
-    if (accountSaveState.state === "saving") return "儲存中…";
+    if (accountSaveState.state === "saving" || projectionAutosave.hasScheduled || chartSettingsAutosave.hasScheduled) return "儲存中…";
     if (accountSaveState.state === "error") return accountSaveState.error?.status === 401 ? "登入已過期" : "儲存失敗";
     if (unsavedAccountForm()) return "表單尚未送出";
     return accountSaveState.state === "saved" ? "已儲存" : "";
@@ -4524,15 +4645,10 @@ date,acquisition_type,symbol,quantity,price,fee
     else replacement.value = recurring.value;
     updateBudgetPreview();
   }
-  function budgetItemBaseMonthForSave(item, existing) {
-    const pricingDefaults = { occurrenceAmount: "", calculationMode: "RECURRING", frequency: "MONTHLY", intervalCount: "1", replacementCycleYears: "4" };
-    const pricingChanged = existing && Object.keys(pricingDefaults).some((key) => String(existing[key] ?? pricingDefaults[key]) !== String(item[key] ?? pricingDefaults[key]));
-    return pricingChanged && item.amountBaseMonth === existing.amountBaseMonth ? currentYearMonth() : item.amountBaseMonth;
-  }
   function updateBudgetPreview() {
     const form = document.querySelector("#budgetItemForm");
     if (!form) return;
-    const item = budgetItemFromForm(form), existing = budgetItems.find((row) => row.id === budgetEditId), annual = currentAnnualBudget({ ...item, amountBaseMonth: budgetItemBaseMonthForSave(item, existing) }), preview = document.querySelector("#budgetPreview");
+    const item = budgetItemFromForm(form), existing = budgetItems.find((row) => row.id === budgetEditId), annual = currentAnnualBudget({ ...item, amountBaseMonth: budgetItemBaseMonthForSave(item, existing, currentYearMonth()) }), preview = document.querySelector("#budgetPreview");
     if (preview) preview.textContent = `每年 ${fmt(annual)} · 每月 ${fmt(annual / 12)}`;
     const mode = item.calculationMode === "REPLACEMENT", frequencyField = document.querySelector("#budgetFrequencyField"), intervalField = document.querySelector("#budgetIntervalField"), recurringFields = document.querySelector("#budgetRecurringFields"), replacementFields = document.querySelector("#budgetReplacementFields"), customMonths = item.frequency === "EVERY_N_MONTHS", customYears = item.frequency === "EVERY_N_YEARS";
     if (frequencyField) frequencyField.hidden = mode;
@@ -4550,12 +4666,30 @@ date,acquisition_type,symbol,quantity,price,fee
   }
   async function saveBudgetItem(event) {
     event.preventDefault();
-    const form = event.currentTarget, item = budgetItemFromForm(form), errors = validateBudgetItem(item);
+    const form = event.currentTarget;
+    const item = budgetItemFromForm(form);
+    const errors = validateBudgetItem(item);
     if (errors.length) {
       showBudgetErrors(form, errors);
       return;
     }
-    const now = (/* @__PURE__ */ new Date()).toISOString(), existing = budgetItems.find((row) => row.id === budgetEditId), amountBaseMonth = budgetItemBaseMonthForSave(item, existing), sortOrder = existing?.bucket === item.bucket ? existing.sortOrder : budgetItems.filter((row) => row.bucket === item.bucket).length, record = { ...existing, ...item, amountBaseMonth, id: existing?.id || uid(), planId: budgetPlan()?.id || "default", isActive: existing?.isActive ?? true, sortOrder, createdAt: existing?.createdAt || now, updatedAt: now };
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const existing = budgetItems.find((row) => row.id === budgetEditId);
+    const sortOrder = existing?.bucket === item.bucket ? existing.sortOrder : budgetItems.filter((row) => row.bucket === item.bucket).length;
+    const record = {
+      ...existing,
+      ...item,
+      id: existing?.id || uid(),
+      planId: budgetPlan()?.id || "default",
+      occurrenceAmount: Number(item.occurrenceAmount),
+      intervalCount: Number(item.intervalCount),
+      replacementCycleYears: Number(item.replacementCycleYears),
+      amountBaseMonth: budgetItemBaseMonthForSave(item, existing, currentYearMonth()),
+      isActive: existing?.isActive ?? true,
+      sortOrder,
+      createdAt: existing?.createdAt || now,
+      updatedAt: now
+    };
     await budgetItemRepository.save(record);
     formDrafts.discard("budgetItemForm");
     budgetEditId = null;
@@ -4674,7 +4808,7 @@ date,acquisition_type,symbol,quantity,price,fee
     toast("已復原預算項目");
   }
   async function moveBudgetItem(id, direction, bucket) {
-    const visible = orderedBudgetItems().filter((item) => item.bucket === bucket);
+    const visible = orderedBudgetItems(budgetItems).filter((item) => item.bucket === bucket);
     const currentIndex = visible.findIndex((item) => item.id === id), targetIndex = currentIndex + (direction === "up" ? -1 : 1);
     if (currentIndex < 0 || targetIndex < 0 || targetIndex >= visible.length) return;
     const current = visible[currentIndex];
@@ -4984,10 +5118,10 @@ date,acquisition_type,symbol,quantity,price,fee
     });
     const persist = (values) => {
       const status = document.querySelector("#projectionSaveStatus");
-      if (cloudUser) updateAccountSaveState({ state: "saving", error: null });
       projectionAutosave.schedule({ retirementBirthMonth: values.birthMonth, retirementBirthMonthConfirmed: true, retirementCurrentAge: values.currentAge, retirementOtherMonthlyIncome: values.otherMonthlyIncome, retirementMonthlyContribution: values.monthlyContribution, retirementAnnualReturnRate: values.annualReturnRate * 100, retirementWithdrawalRate: values.withdrawalRate * 100, retirementSaleWithdrawalRateVersion: 1 }, () => {
         if (status?.isConnected) status.textContent = "已自動儲存";
       });
+      if (cloudUser) updateAccountSaveState(accountSaveState);
     };
     const update = () => {
       if (dataMaintenance) return;
@@ -5217,12 +5351,12 @@ date,acquisition_type,symbol,quantity,price,fee
       if (dataMaintenance) return;
       const snapshot = captureChartSettings();
       if (!snapshot) return;
-      if (cloudUser) updateAccountSaveState({ state: "saving", error: null });
       const status = document.querySelector("#settingsSaveStatus");
       if (status) status.textContent = "正在自動儲存…";
       chartSettingsAutosave.schedule(snapshot, () => {
         if (status?.isConnected) status.textContent = "已自動儲存";
       });
+      if (cloudUser) updateAccountSaveState(accountSaveState);
       if (immediate) void chartSettingsAutosave.flush();
     };
     document.querySelectorAll("[data-setting-control]").forEach((control) => {
@@ -5245,7 +5379,7 @@ date,acquisition_type,symbol,quantity,price,fee
           const pausedUntil = nextMarketBoundary().toISOString();
           await marketCacheRepository.clear();
           marketCaches = [];
-          await saveSettingsPatch({ lastSuccessfulMarketSyncDate: null, lastMarketSyncAttemptDate: null, marketAutoSyncPausedUntil: pausedUntil });
+          await saveMarketSyncState({ lastSuccessfulMarketSyncDate: null, lastMarketSyncAttemptDate: null, marketAutoSyncPausedUntil: pausedUntil });
           await load();
           toast("市場快取已清除；自動重建暫停至下次排程");
         }, { discardSettings: false });
@@ -5294,22 +5428,7 @@ date,acquisition_type,symbol,quantity,price,fee
     const generation = personalCommands.generation;
     const isCurrent = () => !dataMaintenance && generation === personalCommands.generation;
     try {
-      const text = await file.text();
-      if (!isCurrent()) return;
-      const result = await personalCommands.enqueue(async () => {
-        const existing = await transactionRepository.list();
-        if (!isCurrent()) return;
-        const plan = planCsvTransactionImport(text, existing, uid);
-        if (plan.duplicateFile) return { duplicate: true };
-        const warnings = [...plan.errors];
-        if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join("、")} 列與既有或同檔交易完全相同`);
-        if (!plan.records.length) throw Error(warnings.join("\n") || "CSV 沒有可匯入的交易");
-        if (warnings.length && !confirm(`${warnings.slice(0, 5).join("\n")}
-仍要匯入 ${plan.records.length} 筆有效資料嗎？`)) return;
-        if (!isCurrent()) return;
-        if (!await addTransactionImport(plan.records)) return { duplicate: true };
-        return { count: plan.records.length, skipped: plan.errors.length };
-      }, generation);
+      const result = await importTransactions(() => file.text(), generation);
       if (!result || !isCurrent()) return;
       if (result.duplicate) {
         toast("這份 CSV 已匯入過，本次沒有重複新增");
@@ -5416,24 +5535,22 @@ date,acquisition_type,symbol,quantity,price,fee
     a.click();
     URL.revokeObjectURL(a.href);
   }
-  function backupSettings() {
-    const { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion } = settings;
-    return { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed: retirementBirthMonthConfirmed === true, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion, trendTooltipEventLimit: trendTooltipEventLimit(), showTotalAsset: settings.showTotalAsset ?? true, showTotalReturn: settings.showTotalReturn ?? true, gainMilestoneInterval: gainMilestoneInterval(), ...normaliseTrendEventMarkerSettings(settings) };
-  }
-  function backupTransaction(transaction) {
-    const { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint = null } = transaction;
-    return { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint };
+  function downloadBackup(data, prefix) {
+    const payload = createBackup(data, { asOfMonth: currentYearMonth(), exportedAt: (/* @__PURE__ */ new Date()).toISOString() });
+    download(JSON.stringify(payload, null, 2), `${prefix}-${today()}.json`, "application/json");
   }
   async function backup() {
     if (dataMaintenance) return;
+    const generation = personalCommands.generation;
     await personalCommands.whenIdle();
     await waitForPersonalWrites();
     await loadQueue;
     const saved = await Promise.all([chartSettingsAutosave.flush(), projectionAutosave.flush()]);
     if (saved.includes(false)) return;
     await settingsStore.whenIdle();
-    const orderedItems = normalisedBudgetItems();
-    download(JSON.stringify({ schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: (/* @__PURE__ */ new Date()).toISOString(), appVersion: APP_VERSION, transactions: transactions.map(backupTransaction), settings: backupSettings(), budgetPlans, budgetItems: orderedItems }, null, 2), `stock-portfolio-backup-${today()}.json`, "application/json");
+    const data = await readPersonalBackup();
+    if (dataMaintenance || generation !== personalCommands.generation) return;
+    downloadBackup(data, "stock-portfolio-backup");
     toast("備份檔已下載");
   }
   function showReplacementOutcome(outcome, message) {
@@ -5474,17 +5591,7 @@ date,acquisition_type,symbol,quantity,price,fee
   }
   var cloudSessionStart = null;
   async function exportLocalAccountBackup() {
-    const local = await readLocalPersonalData();
-    const savedSettings = normaliseSettings(local.settings[0], { asOfMonth: currentYearMonth(), resetMarketSync: true });
-    download(JSON.stringify({
-      schemaVersion: BACKUP_SCHEMA_VERSION,
-      appVersion: APP_VERSION,
-      exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      transactions: local.transactions.map(backupTransaction),
-      settings: savedSettings,
-      budgetPlans: local.budgetPlans,
-      budgetItems: local.budgetItems
-    }, null, 2), `stock-local-backup-${today()}.json`, "application/json");
+    downloadBackup(await readLocalPersonalData(), "stock-local-backup");
   }
   function startCloudSession() {
     if (cloudSessionStart) return cloudSessionStart;

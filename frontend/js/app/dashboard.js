@@ -2,7 +2,7 @@ import { renderBudgetEditor, BUDGET_CATEGORIES, BUDGET_FREQUENCIES } from '../co
 import { normaliseMarketDividends, readMarketCache, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
 import { normaliseSplitEvents, splitAdjustedQuantity, splitAdjustedPrice, splitCoverageComplete } from '../domain/splits.js';
 import { createComparisonPage } from './comparison-page.js';
-import { ACQUISITIONS, APP_VERSION, BACKUP_SCHEMA_VERSION, MARKET_DATA_READY_MINUTES, MARKET_RETRY_BASE_MINUTES, TREND_EVENT_MARKER_SETTINGS } from '../lib/constants.js';
+import { ACQUISITIONS, BACKUP_SCHEMA_VERSION, MARKET_DATA_READY_MINUTES, MARKET_RETRY_BASE_MINUTES, TREND_EVENT_MARKER_SETTINGS } from '../lib/constants.js';
 import { escapeHtml, fmt, fmtAverageCost, fmtPerShare, fmtPerShareNumber, fmtSignedMoney, fmtShares, money } from '../lib/format.js';
 import { isWaitingForTodayClose, isWeekday, marketTargetDate as resolveMarketTargetDate, shiftDate, taipeiClock, today, uid } from '../lib/date.js';
 import { calculateTransactionCost, calculateUnrealizedReturn } from '../domain/portfolio.js';
@@ -10,10 +10,12 @@ import { ageAtYearMonth, calculateAnnualBudget, calculateBudgetSummaryAt, calcul
 import { readProjectionInputs, validateProjectionValues } from '../domain/projection-input.js';
 import { calculatePortfolioSnapshot } from './portfolio-model.js';
 import { checkedThrough, createMarketSyncPlan, dateMin, dividendKey, firstMarketDate, lastMarketDate, mergeRows } from '../domain/market.js';
+import { createBackup, backupTransaction } from './backup-export.js';
 import { readBackupPayload } from '../domain/backup.js';
-import { planCsvTransactionImport } from '../domain/transaction-import.js';
+import { orderedBudgetItems, normaliseBudgetItems, budgetItemBaseMonthForSave } from '../domain/budget-items.js';
+import { createCsvImporter } from './import-transactions.js';
 import { createStockSearch } from './stock-search.js';
-import { waitForPersonalWrites, addTransactionImport, patchBudgetPlan, budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readLocalPersonalData } from '../repositories/browser.js';
+import { waitForPersonalWrites, addTransactionImport, patchBudgetPlan, budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readPersonalBackup, readLocalPersonalData } from '../repositories/browser.js';
 import { createCloudDataStore } from '../repositories/cloud.js';
 import { isCloudMode, cloudRequest, loadGoogleSignIn } from './cloud-session.js';
 import { fetchFinMindData } from '../services/finmind.js';
@@ -52,7 +54,26 @@ const comparisonPage = createComparisonPage({
 let dataMaintenance = false, dataRevision = 0;
 let loadQueue = Promise.resolve();
 const personalCommands = createDataWriteQueue();
+const importTransactions = createCsvImporter({
+  queue:personalCommands, list:transactionRepository.list, commit:addTransactionImport, createId:uid,
+  confirmPlan(plan) {
+    const warnings = [...plan.errors];
+    if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join('、')} 列與既有或同檔交易完全相同`);
+    return confirm(`${warnings.slice(0, 5).join('\n')}\n仍要匯入 ${plan.records.length} 筆有效資料嗎？`);
+  },
+});
 let cloudUser = null;
+let deviceSyncState = {};
+
+function marketSyncState() {
+  return cloudUser ? deviceSyncState : settings;
+}
+async function saveMarketSyncState(patch) {
+  if (!cloudUser) return saveSettingsPatch(patch);
+  const state = { ...deviceSyncState, ...patch, id:`sync-status:${cloudUser.id}` };
+  await marketCacheRepository.save(state);
+  deviceSyncState = state;
+}
 let accountStore = null;
 let accountMenuCleanup = null;
 let logoutInProgress = false;
@@ -218,7 +239,8 @@ async function hydrateBrowserData({ announceOnboardingCompletion = false } = {},
     ]);
     if(loadDataRevision!==dataRevision)return false;
     transactions = savedTransactions;
-    marketCaches = savedMarketCaches.map(readMarketCache);
+    deviceSyncState = cloudUser ? savedMarketCaches.find(row => row.id === `sync-status:${cloudUser.id}`) || {} : {};
+    marketCaches = savedMarketCaches.filter(row => row.symbol).map(readMarketCache);
     stockSearch.refreshKnownCatalog();
     budgetPlans = savedBudgetPlans;
     budgetItems = savedBudgetItems;
@@ -227,7 +249,7 @@ async function hydrateBrowserData({ announceOnboardingCompletion = false } = {},
     }
     const starterItems = budgetItems.filter(item => item.isStarter === true);
     if (starterItems.length) { await budgetItemRepository.removeMany(starterItems.map(item=>item.id)); budgetItems=budgetItems.filter(item=>item.isStarter!==true); }
-    const normalisedItems = normalisedBudgetItems();
+    const normalisedItems = normaliseBudgetItems(budgetItems, currentYearMonth());
     const currentById = new Map(budgetItems.map(item => [item.id, item]));
     const changedItems = normalisedItems.filter(item => Number(currentById.get(item.id)?.sortOrder) !== item.sortOrder || currentById.get(item.id)?.amountBaseMonth !== item.amountBaseMonth);
     if (changedItems.length) await budgetItemRepository.saveMany(changedItems);
@@ -267,7 +289,7 @@ function lastPrice(symbol) {
 function latestMarketDate() { return portfolioSnapshot().latestMarketDate; }
 function earliestTransactionDate(symbol) { return transactions.filter(row=>row.symbol===symbol).reduce((first,row)=>!first||row.date<first?row.date:first,null); }
 function retryAvailable(cache, now = new Date()) { return !cache?.retryAfter || new Date(cache.retryAfter)<=now; }
-function isMarketAutoSyncPaused(now = new Date()) { return Boolean(settings.marketAutoSyncPausedUntil)&&new Date(settings.marketAutoSyncPausedUntil)>now; }
+function isMarketAutoSyncPaused(now = new Date()) { return Boolean(marketSyncState().marketAutoSyncPausedUntil)&&new Date(marketSyncState().marketAutoSyncPausedUntil)>now; }
 function symbolNeedsMarketSync(symbol, target = marketTargetDate(), now = new Date()) {
   const cache=cacheFor(symbol), earliest=earliestTransactionDate(symbol), priceFrom=cache?.priceCoverageFrom||firstMarketDate(cache);
   if (!splitCoverageComplete(cache, target)) return retryAvailable(cache,now);
@@ -389,7 +411,7 @@ async function syncMarket(options = {}) {
       const target=marketTargetDate(),allSymbols=[...new Set(transactions.map(row=>row.symbol))];
       const symbols=automatic?allSymbols.filter(symbol=>symbolNeedsMarketSync(symbol,target)):allSymbols;
       if(!symbols.length)return;
-      if(!automatic && settings.marketAutoSyncPausedUntil) await saveSettingsPatch({marketAutoSyncPausedUntil:null});
+      if(!automatic && marketSyncState().marketAutoSyncPausedUntil) await saveMarketSyncState({marketAutoSyncPausedUntil:null});
       task.check();
       let completed=0;
       const failures=[];
@@ -459,7 +481,7 @@ async function syncMarket(options = {}) {
         completed++;
       }
       task.check();
-      await saveSettingsPatch({marketAutoSyncPausedUntil:null,lastMarketSyncAttemptDate:today(),lastSuccessfulMarketSyncDate:failures.length?settings.lastSuccessfulMarketSyncDate:today()});
+      await saveMarketSyncState({marketAutoSyncPausedUntil:null,lastMarketSyncAttemptDate:today(),lastSuccessfulMarketSyncDate:failures.length?marketSyncState().lastSuccessfulMarketSyncDate:today()});
       task.check();
       const closeNote=isWaitingForTodayClose()?'；今日資料約 17:30 後更新':'';
       const syncMessage=failures.length?`完成，但 ${failures.length} 檔有資料未更新，系統稍後重試`:`已${automatic?'自動':''}同步 ${symbols.length} 檔市場資料${closeNote}`;
@@ -488,15 +510,6 @@ function budgetSummary(asOfMonth = currentYearMonth()) { return calculateBudgetS
 function currentMonthlyTarget() { return budgetSummary().targetMonthly; }
 function currentTargetLabel() { return '退休生活預算明細'; }
 function projectionMonthlyContribution() { return normaliseProjectionSetting(settings.retirementMonthlyContribution,0,0,10000000); }
-function orderedBudgetItems(items=budgetItems) {
-  return items.map((item, index) => ({ item, index })).sort((a,b) => {
-    const aBucket=a.item.bucket==='NEED'?0:1, bBucket=b.item.bucket==='NEED'?0:1;
-    const aOrder=a.item.sortOrder != null && Number.isFinite(Number(a.item.sortOrder)) ? Number(a.item.sortOrder) : a.index;
-    const bOrder=b.item.sortOrder != null && Number.isFinite(Number(b.item.sortOrder)) ? Number(b.item.sortOrder) : b.index;
-    return aBucket-bBucket || aOrder-bOrder || a.index-b.index;
-  }).map(row=>row.item);
-}
-function normalisedBudgetItems(items=budgetItems) { const positions={NEED:0,WANT:0}; return orderedBudgetItems(items).map(item=>{const bucket=item.bucket==='NEED'?'NEED':'WANT',sortOrder=positions[bucket]++,timestampMonth=String(item.updatedAt||item.createdAt||'').slice(0,7),amountBaseMonth=isYearMonth(item.amountBaseMonth)?item.amountBaseMonth:isYearMonth(timestampMonth)?timestampMonth:currentYearMonth();return {...item,bucket,sortOrder,amountBaseMonth};}); }
 function budgetItemCard(item, index, total) {
   const annual=currentAnnualBudget(item), monthly=annual/12, bucket=item.bucket==='NEED'?'基本需要':'品質想要';
   const cadence=item.calculationMode==='REPLACEMENT' ? `每 ${item.replacementCycleYears} 年汰換` : item.frequency==='EVERY_N_MONTHS' ? `每 ${item.intervalCount} 個月` : item.frequency==='EVERY_N_YEARS' ? `每 ${item.intervalCount} 年` : BUDGET_FREQUENCIES[item.frequency];
@@ -565,7 +578,7 @@ function budgetTargetHint(summary) {
   return `目前基本需要 ${fmt(summary.needsAnnual / 12)}；${summary.plan?.selectedTarget === 'NEEDS_ONLY' ? '不含品質想要' : '含品質想要與安全緩衝'}。`;
 }
 function livingBudgetPage() {
-  const summary=budgetSummary(), plan=summary.plan, ordered=orderedBudgetItems(), needs=ordered.filter(item=>item.bucket==='NEED'), wants=ordered.filter(item=>item.bucket==='WANT');
+  const summary=budgetSummary(), plan=summary.plan, ordered=orderedBudgetItems(budgetItems), needs=ordered.filter(item=>item.bucket==='NEED'), wants=ordered.filter(item=>item.bucket==='WANT');
   const hasItems=budgetItems.length>0;
   const undo=budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
   const listSection=(bucket,title,items)=>{const active=items.filter(item=>item.isActive!==false), monthly=active.reduce((sum,item)=>sum+currentAnnualBudget(item)/12,0), rows=items.map((item,index)=>budgetItemCard(item,index,items.length)).join('') || `<p class="budget-filter-empty">尚未有${title}項目。</p>`;return `<section class="budget-list-section" aria-labelledby="budget-list-${bucket}"><div class="budget-list-section-heading"><div><h3 id="budget-list-${bucket}">${title}</h3><p>${items.length} 項${active.length ? ` · 目前每月 ${fmt(monthly)}` : ''}</p></div><span>${bucket==='NEED'?'必要生活開支':'讓退休生活更有餘裕'}</span></div><div class="budget-items">${rows}</div></section>`;};
@@ -632,7 +645,7 @@ function render() {
 
 function accountSaveLabel() {
   if (page === 'retirement-calculator' && projectionInvalid) return '試算條件尚未儲存';
-  if (accountSaveState.state === 'saving') return '儲存中…';
+  if (accountSaveState.state === 'saving' || projectionAutosave.hasScheduled || chartSettingsAutosave.hasScheduled) return '儲存中…';
   if (accountSaveState.state === 'error') return accountSaveState.error?.status === 401 ? '登入已過期' : '儲存失敗';
   if (unsavedAccountForm()) return '表單尚未送出';
   return accountSaveState.state === 'saved' ? '已儲存' : '';
@@ -1264,20 +1277,38 @@ function mirrorBudgetAmount(source) {
   updateBudgetPreview();
 }
 function mirrorBudgetBaseMonth(source) { const recurring=document.querySelector('#budgetAmountBaseMonth'),replacement=document.querySelector('#budgetReplacementBaseMonth');if(!recurring||!replacement)return;if(source==='replacement')recurring.value=replacement.value;else replacement.value=recurring.value;updateBudgetPreview(); }
-function budgetItemBaseMonthForSave(item, existing) {
-  const pricingDefaults = { occurrenceAmount:'', calculationMode:'RECURRING', frequency:'MONTHLY', intervalCount:'1', replacementCycleYears:'4' };
-  const pricingChanged = existing && Object.keys(pricingDefaults).some(key => String(existing[key] ?? pricingDefaults[key]) !== String(item[key] ?? pricingDefaults[key]));
-  return pricingChanged && item.amountBaseMonth === existing.amountBaseMonth ? currentYearMonth() : item.amountBaseMonth;
-}
 function updateBudgetPreview() {
-  const form=document.querySelector('#budgetItemForm'); if(!form) return; const item=budgetItemFromForm(form), existing=budgetItems.find(row=>row.id===budgetEditId), annual=currentAnnualBudget({...item,amountBaseMonth:budgetItemBaseMonthForSave(item,existing)}), preview=document.querySelector('#budgetPreview'); if(preview)preview.textContent=`每年 ${fmt(annual)} · 每月 ${fmt(annual/12)}`;
+  const form=document.querySelector('#budgetItemForm'); if(!form) return; const item=budgetItemFromForm(form), existing=budgetItems.find(row=>row.id===budgetEditId), annual=currentAnnualBudget({...item,amountBaseMonth:budgetItemBaseMonthForSave(item, existing, currentYearMonth())}), preview=document.querySelector('#budgetPreview'); if(preview)preview.textContent=`每年 ${fmt(annual)} · 每月 ${fmt(annual/12)}`;
   const mode=item.calculationMode==='REPLACEMENT', frequencyField=document.querySelector('#budgetFrequencyField'), intervalField=document.querySelector('#budgetIntervalField'), recurringFields=document.querySelector('#budgetRecurringFields'), replacementFields=document.querySelector('#budgetReplacementFields'), customMonths=item.frequency==='EVERY_N_MONTHS', customYears=item.frequency==='EVERY_N_YEARS';
   if(frequencyField)frequencyField.hidden=mode;if(recurringFields)recurringFields.hidden=mode;if(replacementFields)replacementFields.hidden=!mode;
   if(intervalField){intervalField.hidden=mode || !(customMonths||customYears);const label=intervalField.firstChild,hint=intervalField.querySelector('small');if(label?.nodeType===3)label.nodeValue=customMonths?'每隔幾個月？':'每隔幾年？';if(hint)hint.textContent=customMonths?'例如每 3 個月一次。':'例如每 2 年一次。';}
   document.querySelectorAll('.budget-mode-card').forEach(card=>card.classList.toggle('selected',card.querySelector('input')?.checked));
   const prompt=document.querySelector('#replacementSuggestion'), name=item.name, isDurable=item.category==='REPLACEMENT'||/(手機|平板|電腦|筆電|螢幕|家電|家具|車|裝修)/.test(name); if(prompt)prompt.hidden=mode||!isDurable;
 }
-async function saveBudgetItem(event) { event.preventDefault(); const form=event.currentTarget,item=budgetItemFromForm(form),errors=validateBudgetItem(item); if(errors.length){showBudgetErrors(form,errors);return;} const now=new Date().toISOString(), existing=budgetItems.find(row=>row.id===budgetEditId), amountBaseMonth=budgetItemBaseMonthForSave(item,existing), sortOrder=existing?.bucket===item.bucket ? existing.sortOrder : budgetItems.filter(row=>row.bucket===item.bucket).length, record={...existing,...item,amountBaseMonth,id:existing?.id||uid(),planId:budgetPlan()?.id||'default',isActive:existing?.isActive??true,sortOrder,createdAt:existing?.createdAt||now,updatedAt:now}; await budgetItemRepository.save(record); formDrafts.discard('budgetItemForm'); budgetEditId=null; budgetDraft=null; budgetEditorOpen=false; const onboardingCompleted=await load({ announceOnboardingCompletion:true }); if(!onboardingCompleted)toast(existing?'已儲存預算項目':'已新增預算項目'); }
+async function saveBudgetItem(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const item = budgetItemFromForm(form);
+  const errors = validateBudgetItem(item);
+  if (errors.length) { showBudgetErrors(form, errors); return; }
+  const now = new Date().toISOString();
+  const existing = budgetItems.find(row => row.id === budgetEditId);
+  const sortOrder = existing?.bucket === item.bucket ? existing.sortOrder : budgetItems.filter(row => row.bucket === item.bucket).length;
+  const record = {
+    ...existing, ...item, id:existing?.id || uid(), planId:budgetPlan()?.id || 'default',
+    occurrenceAmount:Number(item.occurrenceAmount), intervalCount:Number(item.intervalCount),
+    replacementCycleYears:Number(item.replacementCycleYears),
+    amountBaseMonth:budgetItemBaseMonthForSave(item, existing, currentYearMonth()),
+    isActive:existing?.isActive ?? true, sortOrder, createdAt:existing?.createdAt || now, updatedAt:now,
+  };
+  await budgetItemRepository.save(record);
+  formDrafts.discard('budgetItemForm');
+  budgetEditId = null;
+  budgetDraft = null;
+  budgetEditorOpen = false;
+  const onboardingCompleted = await load({ announceOnboardingCompletion:true });
+  if (!onboardingCompleted) toast(existing ? '已儲存預算項目' : '已新增預算項目');
+}
 async function setBudgetInflationRate(input) {
   if (budgetEditorOpen || budgetInflationSaving || dataMaintenance) return;
   const rate = Number(input.value);
@@ -1358,7 +1389,7 @@ async function deleteBudgetItem(id) {
 }
 async function restoreBudgetItem() { if(!budgetUndoItem)return;await budgetItemRepository.save(budgetUndoItem);budgetUndoItem=null;clearTimeout(budgetUndoTimer);await load();toast('已復原預算項目'); }
 async function moveBudgetItem(id, direction, bucket) {
-  const visible=orderedBudgetItems().filter(item=>item.bucket===bucket);
+  const visible=orderedBudgetItems(budgetItems).filter(item=>item.bucket===bucket);
   const currentIndex=visible.findIndex(item=>item.id===id), targetIndex=currentIndex+(direction==='up'?-1:1);
   if(currentIndex<0 || targetIndex<0 || targetIndex>=visible.length)return;
   const current=visible[currentIndex]; [visible[currentIndex],visible[targetIndex]]=[visible[targetIndex],visible[currentIndex]];
@@ -1568,8 +1599,8 @@ function bindRetirementCalculator() {
   });
   const persist=values=>{
     const status=document.querySelector('#projectionSaveStatus');
-    if (cloudUser) updateAccountSaveState({ state:'saving', error:null });
     projectionAutosave.schedule({retirementBirthMonth:values.birthMonth,retirementBirthMonthConfirmed:true,retirementCurrentAge:values.currentAge,retirementOtherMonthlyIncome:values.otherMonthlyIncome,retirementMonthlyContribution:values.monthlyContribution,retirementAnnualReturnRate:values.annualReturnRate*100,retirementWithdrawalRate:values.withdrawalRate*100,retirementSaleWithdrawalRateVersion:1},()=>{if(status?.isConnected)status.textContent='已自動儲存';});
+    if (cloudUser) updateAccountSaveState(accountSaveState);
   };
   const update=()=>{
     if(dataMaintenance)return;
@@ -1729,10 +1760,10 @@ function bind() {
   const scheduleSettingsSave = (immediate=false) => {
     if(dataMaintenance)return;
     const snapshot=captureChartSettings();if(!snapshot)return;
-    if (cloudUser) updateAccountSaveState({ state:'saving', error:null });
     const status=document.querySelector('#settingsSaveStatus');
     if(status)status.textContent='正在自動儲存…';
     chartSettingsAutosave.schedule(snapshot,()=>{if(status?.isConnected)status.textContent='已自動儲存';});
+    if (cloudUser) updateAccountSaveState(accountSaveState);
     if(immediate)void chartSettingsAutosave.flush();
   };
   document.querySelectorAll('[data-setting-control]').forEach(control=>{
@@ -1748,7 +1779,7 @@ function bind() {
   });
   addNumberSteppers();
   document.querySelector('#backup')?.addEventListener('click', backup); document.querySelector('#restore')?.addEventListener('change', e => restore(e.target.files[0]));
-  document.querySelector('#clearMarket')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除市場快取？',description:'價格與配息快取會被移除，且不會立刻自動重抓。',details:['交易紀錄與退休規劃不會受到影響。','可稍後手動同步，否則等下一個 17:30 排程更新。'],confirmLabel:'清除快取'})){await replaceDataSafely(async()=>{const pausedUntil=nextMarketBoundary().toISOString();await marketCacheRepository.clear();marketCaches=[];await saveSettingsPatch({lastSuccessfulMarketSyncDate:null,lastMarketSyncAttemptDate:null,marketAutoSyncPausedUntil:pausedUntil});await load();toast('市場快取已清除；自動重建暫停至下次排程');},{discardSettings:false});}}));
+  document.querySelector('#clearMarket')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除市場快取？',description:'價格與配息快取會被移除，且不會立刻自動重抓。',details:['交易紀錄與退休規劃不會受到影響。','可稍後手動同步，否則等下一個 17:30 排程更新。'],confirmLabel:'清除快取'})){await replaceDataSafely(async()=>{const pausedUntil=nextMarketBoundary().toISOString();await marketCacheRepository.clear();marketCaches=[];await saveMarketSyncState({lastSuccessfulMarketSyncDate:null,lastMarketSyncAttemptDate:null,marketAutoSyncPausedUntil:pausedUntil});await load();toast('市場快取已清除；自動重建暫停至下次排程');},{discardSettings:false});}}));
   document.querySelector('#clearAll')?.addEventListener('click',uiAction(async()=>{if(await confirmDestructive({title:'清除全部個人資料？',description:cloudUser?'這會永久刪除目前登入帳號的投資與退休規劃資料，其他裝置也會受到影響。':'這會永久刪除目前瀏覽器中的投資與退休規劃資料。',details:['包含交易、退休規劃、試算設定與市場快取。', '此操作無法復原，建議先匯出備份。'],confirmLabel:'永久清除'})){await replaceDataSafely(async()=>{const outcome = await replaceBrowserData({});settingsStore.replace(createDefaultSettings());budgetPlans=[];budgetItems=[];transactions=[];marketCaches=[];clearUndoHistory();await load();showReplacementOutcome(outcome, cloudUser?'帳號個人資料已清除':'本機個人資料已清除');});}}));
 }
 function filePicker(accept, callback) {
@@ -1772,21 +1803,7 @@ async function importCsv(file) {
   const generation = personalCommands.generation;
   const isCurrent = () => !dataMaintenance && generation === personalCommands.generation;
   try {
-    const text = await file.text();
-    if (!isCurrent()) return;
-    const result = await personalCommands.enqueue(async () => {
-      const existing = await transactionRepository.list();
-      if (!isCurrent()) return;
-      const plan = planCsvTransactionImport(text, existing, uid);
-      if (plan.duplicateFile) return { duplicate:true };
-      const warnings = [...plan.errors];
-      if (plan.duplicateRows.length) warnings.push(`第 ${plan.duplicateRows.join('、')} 列與既有或同檔交易完全相同`);
-      if (!plan.records.length) throw Error(warnings.join('\n') || 'CSV 沒有可匯入的交易');
-      if (warnings.length && !confirm(`${warnings.slice(0,5).join('\n')}\n仍要匯入 ${plan.records.length} 筆有效資料嗎？`)) return;
-      if (!isCurrent()) return;
-      if (!await addTransactionImport(plan.records)) return { duplicate:true };
-      return { count:plan.records.length, skipped:plan.errors.length };
-    }, generation);
+    const result = await importTransactions(() => file.text(), generation);
     if (!result || !isCurrent()) return;
     if (result.duplicate) { toast('這份 CSV 已匯入過，本次沒有重複新增'); return; }
     const completed = await load({ announceOnboardingCompletion:true });
@@ -1853,9 +1870,24 @@ async function saveManualTransaction(event) {
   if(!onboardingCompleted)toast(`${existing?'已更新':'已新增'} ${symbol} 的交易紀錄`);
 }
 function download(content,name,type) { const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([content],{type})); a.download=name; a.click(); URL.revokeObjectURL(a.href); }
-function backupSettings() { const { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion } = settings; return { id, dividendDateBasis, retirementBirthMonth, retirementBirthMonthConfirmed:retirementBirthMonthConfirmed===true, retirementCurrentAge, retirementTargetAge, retirementLifeExpectancy, retirementOtherMonthlyIncome, retirementMonthlyContribution, retirementAnnualReturnRate, retirementInflationRate, retirementWithdrawalRate, retirementSaleWithdrawalRateVersion, trendTooltipEventLimit:trendTooltipEventLimit(), showTotalAsset: settings.showTotalAsset ?? true, showTotalReturn: settings.showTotalReturn ?? true, gainMilestoneInterval: gainMilestoneInterval(), ...normaliseTrendEventMarkerSettings(settings) }; }
-function backupTransaction(transaction) { const { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint = null } = transaction; return { id, date, acquisitionType, symbol, quantity, price, fee, importFileFingerprint }; }
-async function backup(){if(dataMaintenance)return;await personalCommands.whenIdle();await waitForPersonalWrites();await loadQueue;const saved=await Promise.all([chartSettingsAutosave.flush(),projectionAutosave.flush()]);if(saved.includes(false))return;await settingsStore.whenIdle();const orderedItems=normalisedBudgetItems();download(JSON.stringify({schemaVersion:BACKUP_SCHEMA_VERSION,exportedAt:new Date().toISOString(),appVersion:APP_VERSION,transactions:transactions.map(backupTransaction),settings:backupSettings(),budgetPlans,budgetItems:orderedItems},null,2),`stock-portfolio-backup-${today()}.json`,'application/json');toast('備份檔已下載');}
+function downloadBackup(data, prefix) {
+  const payload = createBackup(data, { asOfMonth:currentYearMonth(), exportedAt:new Date().toISOString() });
+  download(JSON.stringify(payload, null, 2), `${prefix}-${today()}.json`, 'application/json');
+}
+async function backup() {
+  if (dataMaintenance) return;
+  const generation = personalCommands.generation;
+  await personalCommands.whenIdle();
+  await waitForPersonalWrites();
+  await loadQueue;
+  const saved = await Promise.all([chartSettingsAutosave.flush(), projectionAutosave.flush()]);
+  if (saved.includes(false)) return;
+  await settingsStore.whenIdle();
+  const data = await readPersonalBackup();
+  if (dataMaintenance || generation !== personalCommands.generation) return;
+  downloadBackup(data, 'stock-portfolio-backup');
+  toast('備份檔已下載');
+}
 function showReplacementOutcome(outcome, message) {
   toast(message);
   if (!outcome?.cacheError) return;
@@ -1889,13 +1921,7 @@ async function restore(file) {
 let cloudSessionStart = null;
 
 async function exportLocalAccountBackup() {
-  const local = await readLocalPersonalData();
-  const savedSettings = normaliseSettings(local.settings[0], { asOfMonth:currentYearMonth(), resetMarketSync:true });
-  download(JSON.stringify({
-    schemaVersion:BACKUP_SCHEMA_VERSION, appVersion:APP_VERSION, exportedAt:new Date().toISOString(),
-    transactions:local.transactions.map(backupTransaction), settings:savedSettings,
-    budgetPlans:local.budgetPlans, budgetItems:local.budgetItems,
-  }, null, 2), `stock-local-backup-${today()}.json`, 'application/json');
+  downloadBackup(await readLocalPersonalData(), 'stock-local-backup');
 }
 
 function startCloudSession() {

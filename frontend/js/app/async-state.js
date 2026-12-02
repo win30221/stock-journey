@@ -63,6 +63,7 @@ export function createAutosave(write, { delay = 500, onError = () => {} } = {}) 
     return queue;
   }
   return {
+    get hasScheduled() { return Boolean(pending); },
     get hasPending() { return Boolean(pending) || inFlight > 0; },
     schedule(value, onSaved) {
       latestValue = { ...latestValue, ...value };

@@ -46,7 +46,7 @@ test('budget UI defaults to opt-in, preserves fixed expenses and saves boolean v
   assert.match(run('budgetItemCard(budgetItems[0],0,1)'),/固定金額 · 不隨通膨/);
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING'}}).adjustForInflation`),false);
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING',adjustForInflation:'true'}}).adjustForInflation`),true);
-  assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0])`),'2025-09');
+  assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0],currentYearMonth())`),'2025-09');
 });
 test('budget rate is shared and can be saved without a birth date', async t => {
   const {run}=createAppFixture(t);
