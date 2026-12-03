@@ -154,7 +154,9 @@ test('cloud mode keeps a device cache clear and invalid projection input out of 
   const page = await newPage(t);
   const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
   const data = { transactions:[],settings:[{ ...createDefaultSettings(), retirementBirthMonth:'1961-02',retirementBirthMonthConfirmed:true }],
-    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}], budgetItems:[] };
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}],
+    budgetItems:[{id:'rent',planId:'default',sortOrder:0,name:'房租',bucket:'NEED',isActive:true,calculationMode:'RECURRING',
+      occurrenceAmount:12000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-01'}] };
   const writes = [];
   await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test-user',name:'測試帳號',email:'test@example.test'}}}));
   await page.route('**/api/data', route => {
@@ -245,4 +247,34 @@ test('a mixed CSV opens the same cancellable confirmation as other data changes'
   assert.equal(saved.length, 1);
   assert.equal(saved[0].sourceRowNumber, 2);
   assert.ok(saved[0].importFileFingerprint);
+});
+
+test('budget storage failures preserve the input and a revision conflict opens the latest snapshot separately', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = { settings:[createDefaultSettings()], transactions:[], budgetItems:[],
+    budgetPlans:[{id:'default', selectedTarget:'NEEDS_ONLY', bufferRateBps:0}] };
+  const attempts = [];
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test-user',name:'測試帳號'}}}));
+  await page.route('**/api/data', route => {
+    if (route.request().method() !== 'PUT') return route.fulfill({json:{revision:1, data}});
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({status:attempts.length === 1 ? 503 : 409, json:{error:'測試寫入失敗'}});
+  });
+  await page.goto(origin+'/dist/#budget');
+  await page.locator('#startBudget').click();
+  await page.locator('#budgetName').fill('房租');
+  await page.locator('#budgetAmount').fill('12000');
+  await page.locator('#budgetItemForm button[type="submit"]').click();
+  const alert = page.locator('#operationError');
+  await alert.getByRole('button').waitFor();
+  await page.locator('#budgetAmount').fill('13000');
+  await alert.getByRole('button').click();
+  const latest = alert.getByRole('link', { name:/查看最新資料/ });
+  await latest.waitFor();
+  assert.equal(await latest.getAttribute('href'), page.url());
+  assert.equal(await latest.getAttribute('target'), '_blank');
+  assert.equal(await alert.getByRole('button').count(), 0);
+  assert.equal(await page.locator('#budgetAmount').inputValue(), '13000');
+  assert.deepEqual(attempts.map(write => write.data.budgetItems[0].occurrenceAmount), [12000,13000]);
 });

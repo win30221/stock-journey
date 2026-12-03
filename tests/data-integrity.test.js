@@ -142,3 +142,28 @@ test('projection inputs reject blanks and apply the account limits before conver
     assert.equal(validateProjectionValues(read({[field]:10000001})).field, field);
   }
 });
+
+test('market selection changes stock and month independently of the dashboard and renders cache fields as text', async () => {
+  const {createMarketBrowser} = await import('../frontend/js/app/market-browser.js');
+  const stock = { symbol:'B', name:'<基金>', prices:['2026-01-09','2025-12-12','2025-10-17'].map(date => ({date,close:10})),
+    dividends:[{cash:1,exDate:'<除息日>',paymentDate:'2026-01-01'}] };
+  const stocks = [{symbol:'A',prices:[]}, stock];
+  const controls = new Map();
+  for (const id of ['marketSymbol','marketPriceYear','marketPriceMonth']) {
+    controls.set('#'+id, {addEventListener(type, handler) { this.change = value => { this.value = value; handler({target:this}); }; }});
+  }
+  let html;
+  const market = createMarketBrowser({ marketSyncSummary:() => ({rows:[]}), marketCacheDisplayRows:() => stocks,
+    cacheFor:symbol => stocks.find(row => row.symbol === symbol), splitEventDetails:() => '',
+    repaint:() => { html = market.render(); } });
+  market.bind({querySelector:id => controls.get(id)});
+  controls.get('#marketSymbol').change('B');
+  assert.match(html, /2026-01-09/);
+  assert.match(html, /&lt;基金&gt;/);
+  assert.match(html, /&lt;除息日&gt;/);
+  controls.get('#marketPriceYear').change('2025');
+  assert.match(html, /2025-12-12/);
+  controls.get('#marketPriceMonth').change('10');
+  assert.match(html, /2025-10-17/);
+  assert.doesNotMatch(html, /2025-12-12/);
+});

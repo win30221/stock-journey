@@ -337,7 +337,7 @@ test('overview and calculator ask for birth month before showing estimates', t =
   assert.match(run('overviewRetirementSnapshot()'), /id="overviewBirthMonthForm"/);
   assert.doesNotMatch(run('retirementCalculatorPage()'), /id="projectionRetirementChart"/);
   run("settings = {...settings, retirementBirthMonthConfirmed:true, retirementBirthMonth:'1961-02'}");
-  assert.match(run('retirementCalculatorPage()'), /id="projectionRetirementChart"/);
+  assert.match(run('retirementCalculatorPage()'), /先建立退休生活預算/);
 });
 
 test('retirement results require an explicitly confirmed birth month at the moment of value', () => {
