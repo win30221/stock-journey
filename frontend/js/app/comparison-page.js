@@ -185,13 +185,13 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
         }).join(' ');
         return `<path d="${path}" fill="none" stroke="${colorFor(series.symbol)}" stroke-width="2.8" stroke-dasharray="${['','8 4','3 4','10 4 2 4','4 2'][selected.findIndex(stock => stock.symbol === series.symbol)]}" vector-effect="non-scaling-stroke"/><circle cx="${x(series.values.length - 1)}" cy="${y(series.change)}" r="4" fill="${colorFor(series.symbol)}"/>`;
       }).join('')}
-      ${labels.map(index => `<text x="${x(index)}" y="348" text-anchor="${index === 0 ? 'start' : index === result.dates.length - 1 ? 'end' : 'middle'}">${result.dates[index]}</text>`).join('')}
+      ${labels.map(index => `<text x="${x(index)}" y="348" text-anchor="${index === 0 ? 'start' : index === result.dates.length - 1 ? 'end' : 'middle'}">${escapeHtml(result.dates[index])}</text>`).join('')}
       <line id="comparisonCursor" x1="${x(focusIndex)}" x2="${x(focusIndex)}" y1="30" y2="315" class="comparison-cursor" visibility="hidden"/>
       </svg><div id="comparisonFocus" class="comparison-tooltip" role="status" aria-live="polite" hidden>${focusDetails()}</div></div><p class="comparison-touch-hint">滑鼠移動、點按曲線或使用左右方向鍵查看同日數據。</p>`;
   }
 
   function focusDetails() {
-    return `<div class="comparison-tooltip-heading"><b>${result.dates[focusIndex]}</b><small>${resultLabel()}</small></div>${result.series.filter(series => !hidden.has(series.symbol)).map(series => `<div class="comparison-tooltip-row" style="--series-color:${colorFor(series.symbol)}"><span><b>${escapeHtml(series.symbol)}</b><small>${escapeHtml(series.name === series.symbol ? '' : series.name)}</small></span><strong>${percent(series.values[focusIndex])}</strong></div>`).join('')}`;
+    return `<div class="comparison-tooltip-heading"><b>${escapeHtml(result.dates[focusIndex])}</b><small>${resultLabel()}</small></div>${result.series.filter(series => !hidden.has(series.symbol)).map(series => `<div class="comparison-tooltip-row" style="--series-color:${colorFor(series.symbol)}"><span><b>${escapeHtml(series.symbol)}</b><small>${escapeHtml(series.name === series.symbol ? '' : series.name)}</small></span><strong>${percent(series.values[focusIndex])}</strong></div>`).join('')}`;
   }
 
   function summaryMarkup() {
@@ -212,8 +212,8 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
     const events = result.series.flatMap(series => series.events.map(event => ({ ...event, symbol:series.symbol })));
     const dividendEvents = result.series.flatMap(series => (series.dividendEvents || []).map(event => ({ ...event, symbol:series.symbol }))).sort((a, b) => a.date.localeCompare(b.date));
     return `<section class="panel comparison-results"><div class="panel-title"><div><p class="eyebrow">${resultLabel()}</p><h2>走勢比較</h2><p>實際共同區間：${result.actualStart} ～ ${result.actualEnd} · 分割調整後 · ${resultLabel()}</p></div></div>${result.actualStart !== start || result.actualEnd !== end ? '<p class="split-warning">已使用所選範圍內共同可用的股價資料；資料尚未更新、休市或上市前無資料的日期不納入比較。</p>' : ''}${summaryMarkup()}${chart()}
-      ${events.length ? `<details class="split-events"><summary>期間分割事件（${events.length}）</summary><ul>${events.map(event => `<li>${event.date} · ${escapeHtml(event.symbol)} · ${escapeHtml(event.type)} · 股數 × ${Number(event.ratio.toPrecision(8))}</li>`).join('')}</ul></details>` : ''}
-      ${dividendEvents.length ? `<details class="dividend-events"><summary>期間股利事件（${dividendEvents.length}）</summary><ul>${dividendEvents.map(event => `<li>${event.date} · ${escapeHtml(event.symbol)} · ${event.cash ? `現金 ${event.cash} 元（除息日按收盤價再投入）` : `配股 ${event.stock} 元（除權日增加 ${Number((event.stock / 10).toPrecision(8))} 股／股）`}</li>`).join('')}</ul></details>` : ''}
+      ${events.length ? `<details class="split-events"><summary>期間分割事件（${events.length}）</summary><ul>${events.map(event => `<li>${escapeHtml(event.date)} · ${escapeHtml(event.symbol)} · ${escapeHtml(event.type)} · 股數 × ${Number(event.ratio.toPrecision(8))}</li>`).join('')}</ul></details>` : ''}
+      ${dividendEvents.length ? `<details class="dividend-events"><summary>期間股利事件（${dividendEvents.length}）</summary><ul>${dividendEvents.map(event => `<li>${escapeHtml(event.date)} · ${escapeHtml(event.symbol)} · ${event.cash ? `現金 ${event.cash} 元（除息日按收盤價再投入）` : `配股 ${event.stock} 元（除權日增加 ${Number((event.stock / 10).toPrecision(8))} 股／股）`}</li>`).join('')}</ul></details>` : ''}
       <details class="comparison-data"><summary>查看每日比較數據</summary><div class="price-table-wrap" tabindex="0" role="region" aria-label="每日比較數據，可橫向捲動"><table><caption>${resultLabel()}（%）；— 表示缺資料</caption><thead><tr><th>日期</th>${result.series.map(series => `<th>${escapeHtml(series.symbol)}</th>`).join('')}</tr></thead><tbody>${result.dates.map((date, index) => `<tr><th scope="row">${date}</th>${result.series.map(series => `<td>${percent(series.values[index])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details></section>`;
   }
 

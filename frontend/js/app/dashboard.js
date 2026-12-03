@@ -1,9 +1,12 @@
+import { createMarketBrowser } from './market-browser.js';
+import { projectionChart, bindProjectionChart, addProjectionMethodInfo } from '../components/projection-chart.js';
+import { addNumberSteppers } from '../components/number-stepper.js';
 import { renderBudgetEditor, BUDGET_CATEGORIES, BUDGET_FREQUENCIES } from '../components/budget-editor.js';
 import { normaliseMarketDividends, readMarketCache, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
-import { normaliseSplitEvents, splitAdjustedQuantity, splitAdjustedPrice, splitCoverageComplete } from '../domain/splits.js';
+import { normaliseSplitEvents, splitAdjustedQuantity, splitCoverageComplete } from '../domain/splits.js';
 import { createComparisonPage } from './comparison-page.js';
 import { ACQUISITIONS, BACKUP_SCHEMA_VERSION, MARKET_DATA_READY_MINUTES, MARKET_RETRY_BASE_MINUTES, TREND_EVENT_MARKER_SETTINGS } from '../lib/constants.js';
-import { escapeHtml, fmt, fmtAverageCost, fmtPerShare, fmtPerShareNumber, fmtSignedMoney, fmtShares, money } from '../lib/format.js';
+import { escapeHtml, fmt, fmtAverageCost, fmtPerShare, fmtSignedMoney, fmtShares, money } from '../lib/format.js';
 import { isWaitingForTodayClose, isWeekday, marketTargetDate as resolveMarketTargetDate, shiftDate, taipeiClock, today, uid } from '../lib/date.js';
 import { calculateTransactionCost, calculateUnrealizedReturn } from '../domain/portfolio.js';
 import { ageAtYearMonth, calculateAnnualBudget, calculateBudgetSummaryAt, calculateRetirementProjection, inferBirthMonth, isYearMonth } from '../domain/retirement.js';
@@ -31,7 +34,7 @@ import { createDataWriteQueue, createCancellableTask, createAutosave } from './a
 import { createDefaultSettings, createSettingsStore, normaliseSettings, normaliseProjectionSetting, normaliseGainMilestoneInterval, normaliseTrendTooltipEventLimit } from './settings.js';
 import { validateTransactionFields } from '../domain/transaction-validation.js';
 
-let transactions = [], marketCaches = [], budgetPlans = [], budgetItems = [], syncProgress = '', settings = createDefaultSettings(), page = pageFromHash(globalThis.location?.hash), transactionModalOpen = false, dividendYear = null, marketSymbol = null, marketPriceMonth = null, autoSyncInProgress = false, marketSyncInProgress = false, marketSyncTimer = null, marketTradingDates = [], marketCalendarLoaded = false, marketCalendarRetryAfter = null;
+let transactions = [], marketCaches = [], budgetPlans = [], budgetItems = [], syncProgress = '', settings = createDefaultSettings(), page = pageFromHash(globalThis.location?.hash), transactionModalOpen = false, dividendYear = null, autoSyncInProgress = false, marketSyncInProgress = false, marketSyncTimer = null, marketTradingDates = [], marketCalendarLoaded = false, marketCalendarRetryAfter = null;
 let trendState = { frequency: 'month', range: 'all', start: null, end: null };
 const overviewTrend = createAssetTrendChart({
   getTransactions:() => transactions, getMarketCaches:() => marketCaches,
@@ -42,6 +45,10 @@ let holdingTrend = null, holdingTrendTrigger = null, refreshHoldingTrend = null;
 let budgetEditId = null, budgetEditorOpen = false, budgetInflationSaving = false, budgetDraft = null, budgetReorderMode = false, budgetUndoItem = null, budgetUndoTimer = null, transactionEditId = null, transactionUndoRows = [], transactionUndoTimer = null, aiImportGuideOpen = false;
 let onboardingCompletionNoticeVisible = false;
 const stockSearch = createStockSearch({ getMarketCaches:() => marketCaches, isTransactionModalOpen:() => transactionModalOpen });
+const marketBrowser = createMarketBrowser({
+  marketSyncSummary, marketCacheDisplayRows, isMarketAutoSyncPaused, cacheFor, splitEventDetails,
+  getProgress: () => syncProgress, isSyncing: () => marketSyncInProgress, repaint: render,
+});
 const formDrafts = createFormDrafts();
 const root = document.querySelector('#root');
 const marketTask = createCancellableTask();
@@ -106,18 +113,19 @@ function reportOperationError(error, label = '無法儲存變更', retry) {
   // A modal makes the page inert; keep failures and their retry inside it.
   if(notice.parentNode!==container)container.prepend(notice);
   notice.textContent=message;
-  if (cloudUser && error.status === 401) {
+  if (cloudUser && [401, 409].includes(error.status)) {
     updateAccountSaveState({ state:'error', error });
-    notice.textContent = '登入已過期。請另開分頁重新登入，再回到此頁重試；目前輸入會保留。';
+    const conflict = error.status === 409;
+    notice.textContent = conflict ? '另一個分頁已更新帳號資料。目前輸入仍保留。請另開最新資料，比對後在新分頁重新套用修改。' : '登入已過期。請另開分頁重新登入，再回到此頁重試；目前輸入會保留。';
     const signIn = document.createElement('a');
-    signIn.href = './';
+    signIn.href = conflict ? location.href : './';
     signIn.target = '_blank';
     signIn.rel = 'noopener';
     signIn.className = 'secondary';
-    signIn.textContent = '重新登入（另開分頁）';
+    signIn.textContent = conflict ? '查看最新資料（另開分頁）' : '重新登入（另開分頁）';
     notice.append(signIn);
   }
-  if(retry){
+  if(retry && error.status !== 409){
     const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='重試儲存';
     button.addEventListener('click',async()=>{button.disabled=true;try{await retry();}finally{if(button.isConnected)button.disabled=false;}});
     notice.append(button);
@@ -129,11 +137,21 @@ function uiAction(action, label) {
   return async (...args) => {
     if(dataMaintenance){args[0]?.preventDefault?.();return;}
     const control=args[0]?.currentTarget;
+    const eventType=args[0]?.type;
+    const revision=dataRevision;
     const button=control?.tagName==='BUTTON'?control:control?.querySelector?.('button[type="submit"]');
     if(button?.disabled)return;
     if(button)button.disabled=true;
     try { return await action(...args); }
-    catch(error) { reportOperationError(error,label); }
+    catch(error) {
+      const retry = control && (() => {
+        if (!control.isConnected || revision !== dataRevision || dataMaintenance) return;
+        if (eventType === 'submit') control.requestSubmit();
+        else if (eventType === 'change') control.dispatchEvent(new Event('change', { bubbles:true }));
+        else control.click();
+      });
+      reportOperationError(error, label, retry);
+    }
     finally { if(button?.isConnected)button.disabled=false; }
   };
 }
@@ -406,6 +424,8 @@ async function syncMarket(options = {}) {
   if (isCloudMode() && !cloudUser) return;
   if (dataMaintenance || marketTask.busy) return;
   const automatic=Boolean(options.automatic);
+  const revision=dataRevision;
+  let failure;
   if (!transactions.length) { if(!automatic)toast('請先匯入交易紀錄');return; }
   try {
     await marketTask.run(async task => {
@@ -494,10 +514,16 @@ async function syncMarket(options = {}) {
       if(failures.length)console.warn('Market sync failures:',failures);
     });
   } catch(error) {
-    if(error.name!=='AbortError')reportOperationError(error,'市場資料更新失敗');
+    if(error.name!=='AbortError')failure=error;
   } finally {
     syncProgress='';marketSyncInProgress=false;
-    if(!dataMaintenance){refreshMarketView();scheduleMarketSyncCheck();}
+    if(!dataMaintenance){
+      refreshMarketView();
+      scheduleMarketSyncCheck();
+      if (failure && revision === dataRevision) {
+        reportOperationError(failure, '市場資料更新失敗', () => revision === dataRevision && syncMarket());
+      }
+    }
   }
 }
 const BUDGET_SUGGESTIONS = [
@@ -721,14 +747,14 @@ function splitDataNotice() {
 function splitEventDetails(stock) {
   const events = stock.splits || [];
   if (!events.length) return '';
-  return `<details class="split-events"><summary>分割與面額變更紀錄（${events.length}）</summary><p>股數倍率由參考價校驗推得；行情表保留原始價格，漲跌幅使用調整後的前收盤價。</p><ul>${events.map(event => `<li>${event.date} · ${escapeHtml(event.type)} · 股數 × ${Number(event.ratio.toPrecision(8))}</li>`).join('')}</ul></details>`;
+  return `<details class="split-events"><summary>分割與面額變更紀錄（${events.length}）</summary><p>股數倍率由參考價校驗推得；行情表保留原始價格，漲跌幅使用調整後的前收盤價。</p><ul>${events.map(event => `<li>${escapeHtml(event.date)} · ${escapeHtml(event.type)} · 股數 × ${Number(event.ratio.toPrecision(8))}</li>`).join('')}</ul></details>`;
 }
 function header() {
   if (page === 'stock-comparison') return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">額外工具</p><h1>股票比較</h1><p>同一段時間，從同一個起點看表現。</p></div><div class="header-actions">${accountControls()}</div></header>`;
   const marketSummary=marketSyncSummary();
   const subtitle=page==='stock-comparison' ? '選擇股票與日期，比較分割調整後的累積漲跌幅或含息總報酬。' : page==='budget' ? '從生活支出建立退休月現金流目標。' : page==='retirement-calculator' ? '結合持股、生活預算與投入計畫，推算退休時間。' : page==='transactions' ? '管理交易紀錄，系統會自動計算持股與成本。' : page==='settings' ? (cloudUser?'顯示方式與雲端帳號資料管理。':'顯示方式與本機資料管理。') : `市場資料：${marketHeaderLabel(marketSummary)}`;
   const action=accountControls();
-  return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">存股退休</p><h1>${PAGE_LABELS[page]}</h1><p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">${subtitle}</p></div><div class="header-actions">${action}</div></header>`;
+  return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">存股退休</p><h1>${PAGE_LABELS[page]}</h1><p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(subtitle)}</p></div><div class="header-actions">${action}</div></header>`;
 }
 function getOnboardingState(items = budgetItems, txs = transactions) {
   const budgetDone = items.some(item => item.isActive !== false && Number(item.occurrenceAmount) > 0);
@@ -799,7 +825,7 @@ function blueDashboardOverview(m) {
   const marketChangeRate=marketChange == null ? null : marketChange/m.external*100;
   const marketValueLabel=allPrices?'目前持股市值':priceCount?'估算持股市值':'持股成本';
   const marketChangeLabel=!priceCount?'尚無收盤價；同步後顯示市值':!allPrices?`${priceCount}/${m.holdings.length} 檔使用收盤價，其餘暫以成本估算`:marketChange==null?'尚無外部投入可比較':`投入成果 ${marketChange>=0?'+':'−'}${fmt(Math.abs(marketChange))}（${fmtReturnPercent(marketChangeRate)}）`;
-  const marketValueHint=allPrices?`採用截至 ${syncSummary.latestDate||'最近交易日'} 的收盤價`:priceCount?'此為混合收盤價與成本的估算值':'目前只顯示交易取得成本，不代表市場價值';
+  const marketValueHint=allPrices?`採用截至 ${escapeHtml(syncSummary.latestDate||'最近交易日')} 的收盤價`:priceCount?'此為混合收盤價與成本的估算值':'目前只顯示交易取得成本，不代表市場價值';
   const goalAside=!hasGoal ? `<span>退休目標尚未設定</span><strong>設定生活預算</strong><button data-page="budget">開始規劃 →</button>` : goalReached ? `<span class="goal-status">已達成目標</span><strong>${fmt(Math.abs(gap))}</strong><small>平均每月超過目標</small>` : `<span>尚未達標</span><strong>${fmt(gap)}</strong><small>平均每月仍需補足</small>`;
   const onboarding=getOnboardingState(), journey=overviewJourneyCard(onboarding),retirementSnapshot=onboarding.isComplete?overviewRetirementSnapshot():'';
   if (!onboarding.budgetDone && !onboarding.holdingsDone) return `${journey}${onboardingPreview()}`;
@@ -828,34 +854,6 @@ function projectionInput(overrides = {}) {
   };
 }
 function projectionYearMonthLabel(value) { const [year,month]=String(value||'').split('-');return year&&month?`${year} 年 ${Number(month)} 月`:'—'; }
-function projectionLinePath(rows, key, maximum, totalCount=rows.length, width=1000, height=250) {
-  const left=70,right=24,top=18,bottom=42,plotWidth=width-left-right,plotHeight=height-top-bottom;
-  return rows.map((row,index)=>`${index?'L':'M'}${(left+index*plotWidth/Math.max(1,totalCount-1)).toFixed(1)},${(top+plotHeight-Number(row[key])/maximum*plotHeight).toFixed(1)}`).join(' ');
-}
-function projectionTooltip(row, projection) {
-  if (!row) return '';
-  const retired=row.phase==='retirement',starting=row.phase==='retirement-start',phase=retired?'退休生活':starting?'開始退休':'累積資產';
-  const values=retired
-    ? [['本期預估股息',fmt(row.annualDividend)],['賣股提領',fmt(row.fundedWithdrawal)],['實際提領率',row.actualWithdrawalRate?`${(row.actualWithdrawalRate*100).toFixed(1)}%`:'0%'],['未支應缺口',fmt(row.shortfall)]]
-    : starting
-      ? [['退休起點資產',fmt(row.assets)],['預估年股息',fmt(row.assets*projection.dividendYield)],['賣股提領上限',fmt(row.assets*projection.withdrawalRate)],['退休所需資產',row.targetAssets==null?'—':fmt(row.targetAssets)]]
-      : [['本期投入',fmt(row.annualContribution)],['當年月生活費估算',fmt(row.monthlyExpense)],['當年退休目標',fmt(row.targetAssets)]];
-  return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ''} </small><div>${values.map(([label,value])=>`<span>${label}<em>${value}</em></span>`).join('')}</div>`;
-}
-function projectionDataTable(projection) {
-  return `<details class="chart-data-table"><summary>查看逐年試算明細</summary><div class="chart-data-scroll" tabindex="0" role="region" aria-label="逐年退休試算資料，可捲動"><table><caption>與上方圖表相同的年度推估；金額單位為 TWD。</caption><thead><tr><th scope="col">年份／年齡</th><th scope="col">階段</th><th scope="col">預估資產</th><th scope="col">月生活費</th></tr></thead><tbody>${projection.series.map(row=>`<tr><th scope="row">${row.month}／${row.age} 歲${row.periodMonths ? `（${row.periodMonths} 個月）` : ''}</th><td>${row.phase==='retirement'?'退休生活':row.phase==='retirement-start'?'開始退休':'累積資產'}</td><td>${fmt(row.assets)}</td><td>${fmt(row.monthlyExpense)}</td></tr>`).join('')}</tbody></table></div></details>`;
-}
-function projectionChart(projection) {
-  const rows=projection.series,targetRows=rows.filter(row=>row.targetAssets!=null),maximum=Math.max(1,...rows.map(row=>row.assets),...targetRows.map(row=>row.targetAssets))*1.08;
-  const assetPath=projectionLinePath(rows,'assets',maximum),targetPath=projectionLinePath(targetRows,'targetAssets',maximum,rows.length),retirementIndex=projection.targetAge==null?-1:rows.findIndex(row=>row.age===projection.targetAge),retirementX=retirementIndex<0?null:70+retirementIndex*906/Math.max(1,rows.length-1),initialRow=rows[0];
-  const tickRows=rows.map((row,index)=>({row,index})).filter(({row,index})=>index===0||row.age===100||row.age%10===0);
-  const ticks=tickRows.map(({row,index})=>{const x=70+index*906/Math.max(1,rows.length-1),anchor=index===0?'start':row.age===100?'end':'middle';return `<text x="${x.toFixed(1)}" y="238" text-anchor="${anchor}">${row.age} 歲</text>`;}).join('');
-  const retirementRow=retirementIndex<0?null:rows[retirementIndex],retirementY=retirementRow==null?null:18+190-Number(retirementRow.assets)/maximum*190;
-  const retirementMarkup=retirementX==null?'':`<line class="projection-retirement-line" x1="${retirementX.toFixed(1)}" x2="${retirementX.toFixed(1)}" y1="43" y2="208"/><g class="projection-retirement-label" transform="translate(${retirementX.toFixed(1)},18)"><rect x="-25" y="-11" width="50" height="22" rx="11"/><text text-anchor="middle" y="4">可退休</text></g><circle class="projection-retirement-dot" cx="${retirementX.toFixed(1)}" cy="${retirementY.toFixed(1)}" r="5"/>`;
-  const retirementLegend=retirementX==null?'':'<span><i class="retirement"></i>開始退休</span>';
-  const aria=projection.targetAge==null?`${projection.currentAge} 歲至 100 歲的資產推估，目前條件尚未找到可退休年齡`:`${projection.currentAge} 歲至 100 歲的資產推估，預估最早可在 ${projection.targetAge} 歲退休`;
-  return `<div class="projection-chart-head"><div><h2>退休前後資產變化</h2><p>點按圖表或使用左右方向鍵查看年度；也可展開下方明細。</p></div><div class="projection-legend" aria-label="圖例"><span><i></i>預估資產</span><span><i class="target"></i>退休目標</span>${retirementLegend}</div></div><div class="projection-chart-stage" id="projectionRetirementChart" tabindex="0" aria-label="${aria}"><svg class="projection-chart-svg" viewBox="0 0 1000 250" aria-hidden="true"><g class="projection-grid"><line x1="70" x2="976" y1="18" y2="18"/><line x1="70" x2="976" y1="81" y2="81"/><line x1="70" x2="976" y1="145" y2="145"/><line x1="70" x2="976" y1="208" y2="208"/></g>${retirementMarkup}<path class="projection-target-line" d="${targetPath}"/><path class="projection-asset-line" d="${assetPath}"/><g class="projection-chart-focus" id="projectionChartFocus"><line class="projection-crosshair" x1="70" x2="70" y1="18" y2="208"/><circle class="projection-focus-dot" cx="70" cy="208" r="5"/></g><g class="projection-axis">${ticks}<text x="62" y="22" text-anchor="end">${compact(maximum)}</text><text x="62" y="212" text-anchor="end">0</text></g></svg><div class="projection-tooltip" id="projectionTooltip" role="status">${projectionTooltip(initialRow,projection)}</div></div>${projectionDataTable(projection)}`;
-}
 function retirementProjectionResult(projection) {
   const forecast=dividendForecast();
   if(transactions.length && !forecast.coverageComplete)return dividendCoverageNotice(forecast);
@@ -877,7 +875,6 @@ function retirementCalculatorPage() {
   const contributionSource=monthlyContribution===0?'預設為 0，可直接輸入預計投入金額。':'使用你儲存的投入計畫。';
   return `<section class="projection-page"><section class="projection-source-grid"><article><span>目前可投資資產</span><strong id="projectionAssetAmount">${fmt(currentAssets)}</strong><small>${assetSource}</small><button type="button" data-page="transactions">查看持股與交易</button></article><article><span>近 12 個月預估年股息</span><strong id="projectionDividendAmount">${forecast.coverageComplete?fmt(forecast.annual):'資料待補齊'}</strong><small id="projectionDividendHint">${forecast.coverageComplete?`依目前持股換算，殖利率約 ${(forecast.yield*100).toFixed(1)}%。`:'近一年配息或分割資料尚未完整，請同步市場資料。'}</small><button type="button" data-page="dividends">查看股息現金流</button></article><article><span>目前月生活費目標</span><strong>${currentExpense?fmt(currentExpense):'尚未設定'}</strong><small>依各項生活費的金額基準月換算為本月幣值。</small><button type="button" data-page="budget">查看生活預算</button></article></section><div class="projection-layout"><form id="retirementProjectionForm" class="panel projection-form" novalidate><div class="panel-title"><div><p class="eyebrow">我的退休計畫</p><h2>調整試算條件</h2><p>直接修改即可，結果與設定都會自動更新。</p></div></div><div class="projection-auto-rule"><b>股息優先，自動推算最早退休年齡</b><span>先用目前持股的配息推估支付生活費；不足時才依賣股提領率補足，並固定模擬到 100 歲。</span></div><div id="projectionFormError" class="budget-error-summary" role="alert" tabindex="-1" hidden></div><div class="projection-form-grid"><label class="wide">出生年月<input class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" value="${birthMonthConfirmed?projection.birthMonth:''}" required aria-describedby="birthMonthHint"><small id="birthMonthHint">${birthMonthConfirmed?`目前為 ${projection.currentAge} 歲；系統會自動更新年齡。`:'請先選擇出生年月；選擇後會自動更新試算。'}</small></label><label class="wide">退休當時其他月收入<input name="otherMonthlyIncome" type="number" min="0" max="10000000" step="1000" value="${projection.otherMonthlyIncome}" required><small>例如年金或租金；視為退休當年的固定金額，之後不自動隨通膨增加。</small></label><label class="wide">預計每月投入<input name="monthlyContribution" type="number" min="0" max="10000000" step="1000" value="${monthlyContribution.toFixed(0)}" required><small>${contributionSource}</small></label></div><details class="projection-assumptions"><summary>進階假設</summary><div class="projection-form-grid"><label>預期年化總報酬率<input name="annualReturnRate" type="number" min="0" max="20" step="0.1" value="${settings.retirementAnnualReturnRate}" required><small>包含配息；系統會扣除預估股息後，作為股價成長推估，避免重複計算。</small></label><div class="projection-shared-rate"><b>年通膨率</b><strong>${escapeHtml(settings.retirementInflationRate)}%</strong><small>沿用退休生活預算</small><button type="button" id="adjustBudgetInflation">前往調整</button></div><label class="wide">賣股提領率上限<input name="withdrawalRate" type="number" min="0" max="10" step="0.1" value="${settings.retirementWithdrawalRate}" required><small>預設 0%；股息與其他收入不足時，最多可賣出資產的多少比例補足生活費。</small></label></div></details><p class="projection-auto-save" id="projectionSaveStatus" role="status">修改後會自動儲存</p></form><div id="retirementProjectionResult">${birthMonthConfirmed?retirementProjectionResult(projection):retirementBirthMonthRequiredResult()}</div></div><p class="projection-disclaimer">股息以目前持股近 12 個月已知配息推估；本試算固定推演到 100 歲，未計入稅費及市場波動，結果僅供規劃參考。</p></section>`;
 }
-function compact(value) { return `${(value/10000).toLocaleString('zh-TW',{maximumFractionDigits:value<1000000?0:1})}萬`; }
 function gainMilestoneInterval() {
   return normaliseGainMilestoneInterval(settings.gainMilestoneInterval);
 }
@@ -1013,7 +1010,7 @@ function transactionsPage() {
         <span class="group-symbol"><b>${escapeHtml(group.symbol)}</b>${name ? `<small>${escapeHtml(name)}</small>` : ''}</span>
         <span class="group-metric group-quantity"><small>持有股數</small><b>${fmtShares(group.quantity)} 股</b></span>
         <span class="group-metric group-cost"><small>累積成本</small><b>${fmt(group.totalCost)}</b><small>平均 ${fmtAverageCost(group.averageCost)}</small></span>
-        <span class="group-metric group-latest"><small>最新價格</small><b>${latest ? fmtPerShare(latest.close) : '—'}</b>${latest ? `<small>${latest.date}${latest.rawClose != null && Number(latest.rawClose) !== Number(latest.close) ? ' · 分割換算' : ''}</small>` : ''}</span>
+        <span class="group-metric group-latest"><small>最新價格</small><b>${latest ? fmtPerShare(latest.close) : '—'}</b>${latest ? `<small>${escapeHtml(latest.date)}${latest.rawClose != null && Number(latest.rawClose) !== Number(latest.close) ? ' · 分割換算' : ''}</small>` : ''}</span>
         <span class="group-metric group-market-value"><small>持股市值</small><b>${marketValue == null ? '等待價格資料' : fmt(marketValue)}</b></span>
         <span class="group-metric group-return"><small>未實現損益</small><b class="return-amount ${unrealized.amount == null ? '' : unrealized.amount >= 0 ? 'positive' : 'negative'}">${fmtSignedMoney(unrealized.amount)}</b><small class="return-percent ${unrealized.percent == null ? '' : unrealized.percent >= 0 ? 'positive' : 'negative'}">${fmtReturnPercentDetail(unrealized.percent)}</small></span>
         <span class="group-count">${group.rows.length} 筆 <i>⌄</i></span>
@@ -1023,7 +1020,7 @@ function transactionsPage() {
         const rowReturn = transactionReturn(t);
         const returnClass = rowReturn.amount == null ? '' : rowReturn.amount >= 0 ? 'positive' : 'negative';
         const label = `${escapeHtml(group.symbol)} 的${escapeHtml(ACQUISITIONS[t.acquisitionType] || '持股')}紀錄`;
-        return `<tr><td>${escapeHtml(t.date)}</td><td><span class="tag">${escapeHtml(ACQUISITIONS[t.acquisitionType] || '持股')}</span></td><td>${money.format(t.quantity)}${adjustedTransactionQuantity(t)!==Number(t.quantity)?`<small class="split-row-note">調整後 ${fmtShares(adjustedTransactionQuantity(t))} 股</small>`:""}</td><td>${t.price == null ? '—' : fmtPerShare(t.price)}</td><td>${Number(t.fee) ? fmt(t.fee) : '—'}</td><td>${fmt(cost(t))}</td><td class="return-value ${returnClass}"><b>${fmtSignedMoney(rowReturn.amount)}</b><small>${fmtReturnPercentDetail(rowReturn.percent)}</small></td><td><div class="row-actions"><button type="button" class="secondary" data-trend-transaction="${escapeHtml(t.id)}" aria-label="查看 ${label}走勢">走勢</button><button type="button" class="icon-btn edit" data-edit-transaction="${t.id}" aria-label="編輯 ${label}" title="編輯交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.9-10.9a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z"/><path d="m14.8 6.3 3 3"/></svg></button><button type="button" class="icon-btn delete" data-id="${t.id}" aria-label="刪除 ${label}" title="刪除交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></div></td></tr>`;
+        return `<tr><td>${escapeHtml(t.date)}</td><td><span class="tag">${escapeHtml(ACQUISITIONS[t.acquisitionType] || '持股')}</span></td><td>${money.format(t.quantity)}${adjustedTransactionQuantity(t)!==Number(t.quantity)?`<small class="split-row-note">調整後 ${fmtShares(adjustedTransactionQuantity(t))} 股</small>`:""}</td><td>${t.price == null ? '—' : fmtPerShare(t.price)}</td><td>${Number(t.fee) ? fmt(t.fee) : '—'}</td><td>${fmt(cost(t))}</td><td class="return-value ${returnClass}"><b>${fmtSignedMoney(rowReturn.amount)}</b><small>${fmtReturnPercentDetail(rowReturn.percent)}</small></td><td><div class="row-actions"><button type="button" class="secondary" data-trend-transaction="${escapeHtml(t.id)}" aria-label="查看 ${label}走勢">走勢</button><button type="button" class="icon-btn edit" data-edit-transaction="${escapeHtml(t.id)}" aria-label="編輯 ${label}" title="編輯交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.9-10.9a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z"/><path d="m14.8 6.3 3 3"/></svg></button><button type="button" class="icon-btn delete" data-id="${escapeHtml(t.id)}" aria-label="刪除 ${label}" title="刪除交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></div></td></tr>`;
       }).join('')}</tbody></table></div>
     </details>`;
   }).join('')}</div></section>` : `${undo}<section class="panel transactions-panel"><div class="panel-title"><div><h2>交易紀錄</h2><p>新增一筆交易，或一次匯入既有紀錄。</p></div>${actions}</div><div class="empty compact"><div class="empty-icon" aria-hidden="true"></div><h2>尚未有交易紀錄</h2><p>新增第一筆交易，或匯入既有 CSV，開始建立持股與成本紀錄。</p><div><button class="primary" data-add-transaction>新增第一筆交易</button><button class="secondary" data-transaction-import>匯入 CSV</button></div></div></section>`;
@@ -1154,13 +1151,13 @@ function dividendStockRow(symbol,year,rows,max) {
   });
   const cells=values.map(({month,events,value})=>{
     const upcoming=events.some(isUpcomingDividend), amount=money.format(Math.round(value));
-    if (!value) return `<span class="heatmap-cell is-empty" aria-label="${symbol} ${month} 無股息"><i>—</i></span>`;
-    return `<button type="button" class="heatmap-cell has-value ${value/max>=.65?'is-strong':''} ${upcoming?'is-upcoming':''}" style="--intensity:${value/max}" data-dividend-month="${month}" data-dividend-symbol="${symbol}" aria-label="${symbol} ${month.replace('-',' 年 ')} 月股息 ${amount} 元，${upcoming?'尚未發放':'已入帳'}" aria-describedby="dividendTooltip"><i>${amount}</i>${upcoming?'<small>預計</small>':''}</button>`;
+    if (!value) return `<span class="heatmap-cell is-empty" aria-label="${escapeHtml(symbol)} ${escapeHtml(month)} 無股息"><i>—</i></span>`;
+    return `<button type="button" class="heatmap-cell has-value ${value/max>=.65?'is-strong':''} ${upcoming?'is-upcoming':''}" style="--intensity:${value/max}" data-dividend-month="${escapeHtml(month)}" data-dividend-symbol="${escapeHtml(symbol)}" aria-label="${escapeHtml(symbol)} ${escapeHtml(month.replace('-',' 年 '))} 月股息 ${amount} 元，${upcoming?'尚未發放':'已入帳'}" aria-describedby="dividendTooltip"><i>${amount}</i>${upcoming?'<small>預計</small>':''}</button>`;
   }).join('');
   const total=values.reduce((sum,entry)=>sum+entry.value,0);
   const upcoming=rows.filter(isUpcomingDividend).reduce((sum,row)=>sum+row.amount,0);
   const paid=total-upcoming;
-  return `<div class="heatmap-row"><b><span>${symbol}</span><small title="${escapeHtml(cacheFor(symbol)?.name || '')}">${escapeHtml(cacheFor(symbol)?.name || '')}</small></b>${cells}<strong><span>${money.format(Math.round(total))}</span><small class="annual-breakdown"><span>入帳 ${money.format(Math.round(paid))}</span>${upcoming?`<span class="annual-upcoming">預計 ${money.format(Math.round(upcoming))}</span>`:''}</small></strong></div>`;
+  return `<div class="heatmap-row"><b><span>${escapeHtml(symbol)}</span><small title="${escapeHtml(cacheFor(symbol)?.name || '')}">${escapeHtml(cacheFor(symbol)?.name || '')}</small></b>${cells}<strong><span>${money.format(Math.round(total))}</span><small class="annual-breakdown"><span>入帳 ${money.format(Math.round(paid))}</span>${upcoming?`<span class="annual-upcoming">預計 ${money.format(Math.round(upcoming))}</span>`:''}</small></strong></div>`;
 }
 function dividendsPage() {
   const d=dividendSummary();
@@ -1182,14 +1179,14 @@ function dividendsPage() {
   const headers=monthLabels.map(label=>`<span>${label}</span>`).join('');
   const rows=symbols.map(symbol=>dividendStockRow(symbol,selectedYear,annualRows.filter(row=>row.symbol===symbol),max)).join('');
   const totalCells=monthlyValues.map(value=>`<span>${value ? money.format(Math.round(value)) : '—'}</span>`).join('');
-  return `<section class="metrics dividend-metrics">${card(`${selectedYear} 年預估股息`,fmt(total),'依除息日前一日持股與每股現金股利預估，包含尚未發放項目。','green',false)}${card(`${selectedYear} 年平均月股息`,fmt(average),selectedYear===currentYear ? `今年 1 月至 ${monthCount} 月已發放股息的平均；尚未發放的預計股息不納入。` : '全年股息 ÷ 12 個月，無股息月份以 0 計算。','',false)}${card(`${selectedYear} 年尚未發放`,fmt(upcomingTotal),upcomingTotal ? '已公告發放日、目前尚未入帳的預計股息。' : '目前沒有已公告但尚未發放的股息。','gold',false)}</section><section class="panel dividend-heatmap-panel"><div class="panel-title"><div><p class="eyebrow">依${settings.dividendDateBasis==='PAYMENT_DATE'?'發放日':'除息日'}歸屬</p><h2>${selectedYear} 年股息月曆</h2><p>直接比較各股票每月股息；點選有金額的月份可查看計算明細。</p></div><div class="dividend-actions"><label class="dividend-year-picker" for="dividendYear"><span>顯示年度</span><select id="dividendYear">${years.map(year=>`<option value="${year}" ${year===selectedYear?'selected':''}>${year} 年</option>`).join('')}</select></label><button type="button" class="secondary" data-page="settings">調整計算方式</button></div></div><div class="heatmap-toolbar"><div class="heatmap-guide" aria-label="股息表圖例"><span><i class="legend-paid"></i>藍色：已入帳，深色代表金額較高</span><span><i class="legend-upcoming"></i>斜紋：尚未發放</span></div><span class="heatmap-unit">單位：元</span></div><p class="heatmap-scroll-hint">左右滑動查看全年月份；股票與全年合計會固定顯示。</p><div class="heatmap-scroll"><div class="dividend-heatmap"><div class="heatmap-head"><span>股票</span>${headers}<span>全年合計</span></div>${rows}<div class="heatmap-row heatmap-total"><b>月合計</b>${totalCells}<strong><span>${money.format(Math.round(total))}</span><small>全年預估</small></strong></div></div></div><div id="dividendTooltip" class="dividend-tooltip" role="status" aria-live="polite"></div></section>`;
+  return `<section class="metrics dividend-metrics">${card(`${escapeHtml(selectedYear)} 年預估股息`,fmt(total),'依除息日前一日持股與每股現金股利預估，包含尚未發放項目。','green',false)}${card(`${escapeHtml(selectedYear)} 年平均月股息`,fmt(average),selectedYear===currentYear ? `今年 1 月至 ${monthCount} 月已發放股息的平均；尚未發放的預計股息不納入。` : '全年股息 ÷ 12 個月，無股息月份以 0 計算。','',false)}${card(`${escapeHtml(selectedYear)} 年尚未發放`,fmt(upcomingTotal),upcomingTotal ? '已公告發放日、目前尚未入帳的預計股息。' : '目前沒有已公告但尚未發放的股息。','gold',false)}</section><section class="panel dividend-heatmap-panel"><div class="panel-title"><div><p class="eyebrow">依${settings.dividendDateBasis==='PAYMENT_DATE'?'發放日':'除息日'}歸屬</p><h2>${escapeHtml(selectedYear)} 年股息月曆</h2><p>直接比較各股票每月股息；點選有金額的月份可查看計算明細。</p></div><div class="dividend-actions"><label class="dividend-year-picker" for="dividendYear"><span>顯示年度</span><select id="dividendYear">${years.map(year=>`<option value="${escapeHtml(year)}" ${year===selectedYear?'selected':''}>${escapeHtml(year)} 年</option>`).join('')}</select></label><button type="button" class="secondary" data-page="settings">調整計算方式</button></div></div><div class="heatmap-toolbar"><div class="heatmap-guide" aria-label="股息表圖例"><span><i class="legend-paid"></i>藍色：已入帳，深色代表金額較高</span><span><i class="legend-upcoming"></i>斜紋：尚未發放</span></div><span class="heatmap-unit">單位：元</span></div><p class="heatmap-scroll-hint">左右滑動查看全年月份；股票與全年合計會固定顯示。</p><div class="heatmap-scroll"><div class="dividend-heatmap"><div class="heatmap-head"><span>股票</span>${headers}<span>全年合計</span></div>${rows}<div class="heatmap-row heatmap-total"><b>月合計</b>${totalCells}<strong><span>${money.format(Math.round(total))}</span><small>全年預估</small></strong></div></div></div><div id="dividendTooltip" class="dividend-tooltip" role="status" aria-live="polite"></div></section>`;
 }
 function dividendTooltipContent(month,symbol) {
   const rows=dividendReceipts().filter(row=>row.basis.slice(0,7)===month && (!symbol || row.symbol===symbol)).sort((a,b)=>b.amount-a.amount);
   if(!rows.length) return '';
   const basisLabel=settings.dividendDateBasis==='EX_DIVIDEND_DATE' ? '除息日' : '發放日';
   const primaryDate=row=>settings.dividendDateBasis==='EX_DIVIDEND_DATE' ? row.exDate : row.paymentDate;
-  return `<div class="dividend-tooltip-rows compact">${rows.map(row=>`<div><span>${basisLabel} ${primaryDate(row) || '待確認'}<small>${fmtShares(row.eligible)} 股 × ${fmtPerShare(row.cash)}</small></span><strong>${fmt(row.amount)}${isUpcomingDividend(row)?'<small>預計</small>':''}</strong></div>`).join('')}</div>`;
+  return `<div class="dividend-tooltip-rows compact">${rows.map(row=>`<div><span>${basisLabel} ${escapeHtml(primaryDate(row) || '待確認')}<small>${fmtShares(row.eligible)} 股 × ${fmtPerShare(row.cash)}</small></span><strong>${fmt(row.amount)}${isUpcomingDividend(row)?'<small>預計</small>':''}</strong></div>`).join('')}</div>`;
 }
 function bindDividendTooltip() {
   const tooltip=document.querySelector('#dividendTooltip');
@@ -1220,29 +1217,9 @@ function bindDividendTooltip() {
 function marketSyncPanel(summary = marketSyncSummary()) {
   const synced=marketCaches.filter(cache=>cache.lastSuccessAt||cache.syncedAt);
   const lastSuccess=synced.length?new Date(Math.max(...synced.map(cache=>new Date(cache.lastSuccessAt||cache.syncedAt)))):null;
-  return `<section class="panel market-sync-panel"><div class="panel-title"><div><p class="eyebrow">公開資料快取</p><h2>市場資料同步</h2><p>首次匯入會立即同步至最近完整收盤日；當日日股價由 FinMind 約 17:30 更新，系統會從 17:30 開始自動增量同步。若當日股價尚未取得，會保留舊價格並以 5、10、20、40 分鐘及最多每 60 分鐘重試；跨午夜後改於下一個排程檢查，個股無報價也不會誤標為完成。價格與配息分開記錄狀態，失敗不會清除舊快取。</p></div><button class="primary" id="marketSync" ${marketSyncInProgress?'disabled aria-busy="true"':''}>${syncProgress || '重新整理全部市場資料'}</button></div><div class="diagnostic"><span>完整／持有股票</span><b>${summary.readyCount}／${summary.symbols.length} 檔</b><span>預期檢查至</span><b>${summary.target}</b><span>最新實際收盤</span><b>${summary.latestDate||'尚未取得'}</b><span>最後成功</span><b>${lastSuccess?lastSuccess.toLocaleString('zh-TW'):'尚未同步'}</b>${summary.errorCount?`<span>需重試</span><b class="diagnostic-error">${summary.errorCount} 檔（已保留舊資料）</b>`:''}</div></section>`;
+  return `<section class="panel market-sync-panel"><div class="panel-title"><div><p class="eyebrow">公開資料快取</p><h2>市場資料同步</h2><p>首次匯入會立即同步至最近完整收盤日；當日日股價由 FinMind 約 17:30 更新，系統會從 17:30 開始自動增量同步。若當日股價尚未取得，會保留舊價格並以 5、10、20、40 分鐘及最多每 60 分鐘重試；跨午夜後改於下一個排程檢查，個股無報價也不會誤標為完成。價格與配息分開記錄狀態，失敗不會清除舊快取。</p></div><button class="primary" id="marketSync" ${marketSyncInProgress?'disabled aria-busy="true"':''}>${escapeHtml(syncProgress || '重新整理全部市場資料')}</button></div><div class="diagnostic"><span>完整／持有股票</span><b>${summary.readyCount}／${summary.symbols.length} 檔</b><span>預期檢查至</span><b>${escapeHtml(summary.target)}</b><span>最新實際收盤</span><b>${escapeHtml(summary.latestDate||'尚未取得')}</b><span>最後成功</span><b>${lastSuccess?lastSuccess.toLocaleString('zh-TW'):'尚未同步'}</b>${summary.errorCount?`<span>需重試</span><b class="diagnostic-error">${summary.errorCount} 檔（已保留舊資料）</b>`:''}</div></section>`;
 }
-function marketDataPage() { return `${marketSyncPanel()}${marketDataContent()}`; }
-function marketDataContent() {
-  const syncSummary=marketSyncSummary(), heldRows=new Map(syncSummary.rows.map(row=>[row.symbol,row])), stocks=marketCacheDisplayRows(syncSummary);
-  syncSummary.rows=stocks.map(item=>heldRows.get(item.symbol)||{symbol:item.symbol,cache:item,hasPrice:Boolean(lastMarketDate(item)),priceReady:true,dividendReady:true,errors:item.syncErrors||[],cachedOnly:true});
-  if (!stocks.length) { const paused=isMarketAutoSyncPaused();return `<section class="panel market-data-table"><div class="panel-title"><div><p class="eyebrow">公開資料快取</p><h2>市場資料</h2><p>${marketSyncInProgress?'正在建立第一份市場快取。':paused?'市場快取已由你手動清除，目前不會立即自動重建。':'尚未有市場快取；匯入交易後系統會立即同步至最近完整收盤日。'}</p></div></div><p class="market-empty" role="status" aria-live="polite">${syncProgress||(paused?'可按右上角「同步資料」立即重建；否則會在下一個 17:30 排程更新。':'若自動同步失敗，可使用右上角「同步資料」重試。')}</p></section>`; }
-  const stock=stocks.find(item=>item.symbol===marketSymbol) || stocks[0];
-  marketSymbol=stock.symbol;
-  const prices=[...(stock.prices || [])].sort((a,b)=>b.date.localeCompare(a.date));
-  const months=[...new Set(prices.map(row=>row.date.slice(0,7)))].sort().reverse();
-  const selectedMonth=months.includes(marketPriceMonth) ? marketPriceMonth : months[0];
-  marketPriceMonth=selectedMonth || null;
-  const monthRows=selectedMonth ? prices.filter(row=>row.date.startsWith(selectedMonth)) : [];
-  const [selectedYear, selectedMonthNumber]=selectedMonth ? selectedMonth.split('-') : ['', ''];
-  const years=[...new Set(months.map(month=>month.slice(0,4)))].sort().reverse();
-  const availableMonths=months.filter(month=>month.startsWith(selectedYear)).map(month=>month.slice(5));
-  const events=[...(stock.dividends || [])].filter(event=>Number(event.cash)>0 && (event.paymentDate || event.exDate)).sort((a,b)=>(b.paymentDate || b.exDate || '').localeCompare(a.paymentDate || a.exDate || ''));
-  const latest=prices[0], previous=prices[1], change=latest && previous ? Number(latest.close)-splitAdjustedPrice(previous, stock.splits, latest.date) : null;
-  const changeRate=change != null && Number(previous.close) ? change/splitAdjustedPrice(previous, stock.splits, latest.date)*100 : null;
-  const selectedState=syncSummary.rows.find(row=>row.symbol===stock.symbol), selectedStatus=selectedState?.cachedOnly?'無持股・快取保留':selectedState?.errors.length?'部分同步失敗':selectedState?.priceReady&&selectedState?.dividendReady?'已檢查完成':'等待更新';
-  return `<section class="panel market-browser"><div class="panel-title market-browser-heading"><div><p class="eyebrow">公開資料快取</p><h2>依股票瀏覽市場資料</h2><p>選擇一檔股票後，可一起核對其每日價格與配息事件。</p></div><div class="market-stock-picker"><label for="marketSymbol">股票</label><select id="marketSymbol">${stocks.map(item=>`<option value="${escapeHtml(item.symbol)}" ${item.symbol===stock.symbol?'selected':''}>${escapeHtml(item.symbol)}${item.name ? ` · ${escapeHtml(item.name)}` : ''}</option>`).join('')}</select></div></div><div class="market-stock-summary"><span><b>${escapeHtml(stock.symbol)}</b>${stock.name ? ` ${escapeHtml(stock.name)}` : ''}</span><span>價格 ${money.format(prices.length)} 筆</span><span>配息 ${money.format(events.length)} 筆</span><span class="sync-chip ${selectedState?.errors.length?'has-error':'is-ready'}">${selectedStatus}</span>${latest ? `<span>最新收盤 <b>${fmtPerShare(latest.close)}</b> <small>${escapeHtml(latest.date)}${latest.rawClose != null && Number(latest.rawClose) !== Number(latest.close) ? ' · 分割換算' : ''}</small> <em class="${change >= 0 ? 'positive' : 'negative'}">${change == null ? '' : `${change >= 0 ? '+' : ''}${fmtPerShareNumber(change)}（${changeRate >= 0 ? '+' : ''}${changeRate.toFixed(2)}%）`}</em></span>` : '<span>尚無可用收盤價</span>'}</div>${splitEventDetails(stock)}${selectedState?.errors.length?`<div class="sync-inline-error" role="alert"><b>${escapeHtml(stock.symbol)} 尚有資料未更新</b><span>${selectedState.errors.map(escapeHtml).join('；')}。既有快取已保留，系統會自動重試。</span></div>`:''}</section><section class="panel table-panel market-data-table price-data-panel"><div class="panel-title market-table-heading"><div><h2>每日價格</h2><p>${selectedMonth ? `${selectedYear} 年 ${Number(selectedMonthNumber)} 月共 ${monthRows.length} 個交易日；價格為未還原之 OHLC 資料。` : '此股票尚無價格資料。'}</p></div>${months.length ? `<div class="market-date-picker"><label>年份<select id="marketPriceYear">${years.map(year=>`<option value="${escapeHtml(year)}" ${year===selectedYear?'selected':''}>${escapeHtml(year)} 年</option>`).join('')}</select></label><label>月份<select id="marketPriceMonth">${availableMonths.map(month=>`<option value="${escapeHtml(month)}" ${month===selectedMonthNumber?'selected':''}>${Number(month)} 月</option>`).join('')}</select></label></div>` : ''}</div>${monthRows.length ? `<div class="price-table-wrap"><table><thead><tr><th>日期</th><th>開盤</th><th>最高</th><th>最低</th><th>收盤</th><th>成交量</th></tr></thead><tbody>${monthRows.map(row=>`<tr><td>${escapeHtml(row.date)}${(stock.splits||[]).some(event=>event.date===row.date)?'<small class="split-row-note">分割／面額變更</small>':''}</td><td>${fmtPerShare(row.open)}</td><td>${fmtPerShare(row.high)}</td><td>${fmtPerShare(row.low)}</td><td><b>${fmtPerShare(row.close)}</b></td><td>${row.volume == null ? '—' : money.format(row.volume)}</td></tr>`).join('')}</tbody></table></div>` : `<p class="market-empty">此月份沒有交易日資料。</p>`}</section><section class="panel table-panel market-data-table"><div class="panel-title"><div><h2>配息事件</h2><p>${events.length ? `${events.length} 筆 ${escapeHtml(stock.symbol)} 配息事件` : `${escapeHtml(stock.symbol)} 已檢查，目前沒有配息事件`}；資料來源：FinMind。</p></div></div>${events.length ? `<div class="price-table-wrap"><table><thead><tr><th>除息日</th><th>發放日</th><th>現金股利／股</th><th>股票股利</th><th>公告日</th></tr></thead><tbody>${events.map(event=>`<tr><td>${event.exDate || '—'}</td><td>${event.paymentDate || '—'}</td><td><b>${fmtPerShare(event.cash)}</b></td><td>${event.stock ? money.format(event.stock) : '—'}</td><td>${event.announcementDate || '—'}</td></tr>`).join('')}</tbody></table></div>` : `<p class="market-empty">查無配息不等於同步失敗；可由上方同步狀態確認。</p>`}</section>`;
-}
+function marketDataPage() { return `${marketSyncPanel()}${marketBrowser.render()}`; }
 function settingSwitch(id, title, description, checked, extraClass = '') { return `<label class="setting-switch ${extraClass}"><input type="checkbox" id="${id}" data-setting-control ${checked?'checked':''} /><span class="setting-switch-copy"><b>${title}</b><small>${description}</small></span><span class="setting-switch-track" aria-hidden="true"></span></label>`; }
 function trendEventMarkerSettingInputs() { return TREND_EVENT_MARKER_SETTINGS.map(({id,label})=>settingSwitch(id,label,'在走勢圖上標記這類交易。',settings[id] ?? true)).join(''); }
 function chartSettingsPanel() {
@@ -1332,9 +1309,6 @@ async function setBudgetInflationRate(input) {
     if ((await projectionAutosave.flush()) === false) throw Error('退休試算設定尚未儲存，請先重試。');
     if (dataMaintenance) return;
     await saveSettingsPatch({ retirementInflationRate:rate });
-  } catch (error) {
-    input.value = String(settings.retirementInflationRate);
-    throw error;
   } finally {
     budgetInflationSaving = false;
     setNumberDisabled(input, false);
@@ -1509,99 +1483,6 @@ function projectionValuesFromForm(form) {
   for (const key of ['birthMonth','otherMonthlyIncome','monthlyContribution','annualReturnRate','withdrawalRate']) fields[key] = data.get(key);
   return readProjectionInputs(fields, currentYearMonth());
 }
-function bindProjectionChart(projection, scope=document) {
-  const stage=scope.querySelector('#projectionRetirementChart'),focus=scope.querySelector('#projectionChartFocus'),tooltip=scope.querySelector('#projectionTooltip');if(!stage||!focus||!tooltip)return;
-  const maximum=Math.max(1,...projection.series.map(row=>row.assets),...projection.series.map(row=>row.targetAssets||0))*1.08;
-  const choose=index=>{const safe=Math.max(0,Math.min(projection.series.length-1,Number(index)||0)),row=projection.series[safe],x=70+safe*906/Math.max(1,projection.series.length-1),y=18+190-Number(row.assets)/maximum*190;tooltip.innerHTML=projectionTooltip(row,projection);tooltip.style.left=`${x/10}%`;tooltip.classList.toggle('is-right',x>620);focus.querySelector('line')?.setAttribute('x1',x.toFixed(1));focus.querySelector('line')?.setAttribute('x2',x.toFixed(1));focus.querySelector('circle')?.setAttribute('cx',x.toFixed(1));focus.querySelector('circle')?.setAttribute('cy',y.toFixed(1));focus.classList.add('is-visible');tooltip.classList.add('is-visible');stage.dataset.activeIndex=String(safe);};
-  const indexAtClientX=clientX=>{const rect=stage.getBoundingClientRect(),viewX=(clientX-rect.left)/Math.max(1,rect.width)*1000;return Math.round((viewX-70)/906*Math.max(1,projection.series.length-1));};
-  stage.addEventListener('pointermove',event=>choose(indexAtClientX(event.clientX)));
-  stage.addEventListener('pointerdown',event=>choose(indexAtClientX(event.clientX)));
-  stage.addEventListener('pointerleave',()=>{if(matchMedia('(hover: hover)').matches){focus.classList.remove('is-visible');tooltip.classList.remove('is-visible');}});
-  stage.addEventListener('focus',()=>choose(stage.dataset.activeIndex||0));
-  stage.addEventListener('keydown',event=>{const current=Number(stage.dataset.activeIndex)||0;if(event.key==='ArrowLeft'){event.preventDefault();choose(current-1);}else if(event.key==='ArrowRight'){event.preventDefault();choose(current+1);}else if(event.key==='Home'){event.preventDefault();choose(0);}else if(event.key==='End'){event.preventDefault();choose(projection.series.length-1);}});
-  choose(0);
-}
-function addProjectionMethodInfo(form) {
-  if (!form || form.querySelector('.projection-method')) return;
-  const details=document.createElement('details');
-  details.className='projection-method';
-  details.innerHTML='<summary>試算方式與公式</summary><div><section><b>1. 股息推估</b><p>近 12 個月預估年股息 ＝ Σ（目前持有股數 × 近 12 個月每次現金股利）。</p><p>預估殖利率 ＝ 預估年股息 ÷ 目前可投資資產。</p></section><section><b>2. 生活費與賣股</b><p>生活費缺口 ＝ 當年生活費 − 其他年收入 − 當年預估股息。</p><p>賣股提領上限 ＝ 期初資產 × 賣股提領率上限；實際賣股提領取生活費缺口與上限之中較小的數值。</p></section><section><b>3. 資產變化</b><p>股價成長率 ＝ 年化總報酬率 − 預估殖利率，避免把股息重複算進資產。</p><p>年底資產 ＝ 期初資產 ×（1 ＋ 股價成長率）− 實際賣股提領。</p></section></div>';
-  form.querySelector('.projection-auto-save')?.before(details);
-}
-function numberStepperStep(input) {
-  if (input.step !== 'any' && Number(input.step) > 0) return Number(input.step);
-  if (input.id==='transactionPrice') return .01;
-  return 1;
-}
-function addNumberSteppers(scope=document) {
-  scope.querySelectorAll('input[type="number"]').forEach(input=>{
-    if (input.closest('.number-stepper')) return;
-    const fieldLabel = input.labels?.[0];
-    const directText = Array.from(fieldLabel?.childNodes || []).filter(node => node.nodeType === 3).map(node => node.textContent).join(' ').trim();
-    const label = input.getAttribute('aria-label') || directText || fieldLabel?.querySelector?.('b, span')?.textContent?.trim() || '數值';
-    input.setAttribute('aria-label', label);
-    const wrapper=document.createElement('span');
-    wrapper.className='number-stepper';
-    input.before(wrapper);
-    const decrease=document.createElement('button');
-    decrease.type='button';decrease.className='number-stepper-button';decrease.dataset.numberStepDirection='-1';decrease.setAttribute('aria-label',`減少${label}`);decrease.textContent='−';
-    const increase=document.createElement('button');
-    increase.type='button';increase.className='number-stepper-button';increase.dataset.numberStepDirection='1';increase.setAttribute('aria-label',`增加${label}`);increase.textContent='＋';
-    // Keep the input first so its surrounding <label> focuses the field, not the decrease button.
-    wrapper.append(input,decrease,increase);
-    decrease.disabled = increase.disabled = input.disabled;
-    let repeatDelayTimer=null,repeatTimer=null,activeButton=null,activePointerId=null,activeValueChanged=false;
-    const changeValue=(button,commit=false)=>{
-      if (input.disabled) return false;
-      const step=numberStepperStep(input),min=input.min==='' ? -Number.MAX_SAFE_INTEGER : Number(input.min),max=input.max==='' ? Number.MAX_SAFE_INTEGER : Number(input.max),current=Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : 0;
-      const next=Math.max(min,Math.min(max,current+step*Number(button.dataset.numberStepDirection)));
-      if (next===current) return false;
-      input.value=String(Math.round(next*1000000)/1000000);
-      input.dispatchEvent(new Event('input',{bubbles:true}));
-      if (commit) input.dispatchEvent(new Event('change',{bubbles:true}));
-      return true;
-    };
-    const finishPointerStep=()=>{
-      if (!activeButton) return;
-      const button=activeButton,shouldCommit=activeValueChanged;
-      clearTimeout(repeatDelayTimer);clearInterval(repeatTimer);
-      repeatDelayTimer=null;repeatTimer=null;activeButton=null;activePointerId=null;activeValueChanged=false;
-      delete button.dataset.repeating;
-      if (shouldCommit) input.dispatchEvent(new Event('change',{bubbles:true}));
-    };
-    wrapper.addEventListener('pointerdown',event=>{
-      const button=event.target.closest('[data-number-step-direction]');
-      if (!button || input.disabled || event.button!==0 || activeButton) return;
-      event.preventDefault();button.focus();
-      activeButton=button;activePointerId=event.pointerId;activeValueChanged=changeValue(button);
-      if (!activeValueChanged) { finishPointerStep(); return; }
-      button.setPointerCapture?.(event.pointerId);
-      repeatDelayTimer=setTimeout(()=>{
-        if (!activeButton) return;
-        button.dataset.repeating='true';
-        repeatTimer=setInterval(()=>{
-          if (!activeButton || !changeValue(button)) finishPointerStep();
-          else activeValueChanged=true;
-        },75);
-      },350);
-    });
-    wrapper.addEventListener('pointerup',event=>{if(event.pointerId===activePointerId)finishPointerStep();});
-    wrapper.addEventListener('pointercancel',event=>{if(event.pointerId===activePointerId)finishPointerStep();});
-    wrapper.addEventListener('lostpointercapture',event=>{if(event.pointerId===activePointerId)finishPointerStep();});
-    wrapper.addEventListener('pointermove',event=>{
-      if (event.pointerId!==activePointerId || !activeButton) return;
-      const rect=activeButton.getBoundingClientRect();
-      if (event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) finishPointerStep();
-    });
-    wrapper.addEventListener('click',event=>{
-      const button=event.target.closest('[data-number-step-direction]');
-      // Physical mouse/touch clicks were already handled by pointerdown. A detail of 0
-      // identifies keyboard, assistive-technology, and programmatic activation.
-      if (!button || input.disabled || event.detail!==0) return;
-      changeValue(button,true);
-    });
-  });
-}
 function bindRetirementCalculator() {
   projectionInvalid = false;
   const form=document.querySelector('#retirementProjectionForm');if(!form)return;
@@ -1661,7 +1542,7 @@ function bindOverviewBirthMonth() {
     }
     if(saving)return;saving=true;if(status)status.textContent='正在更新退休試算…';
     try { await saveSettingsPatch({retirementBirthMonth:birthMonth,retirementBirthMonthConfirmed:true,retirementCurrentAge:currentAge});render(); }
-    catch(failure){if(status)status.textContent='尚未儲存，請重試';reportOperationError(failure);}
+    catch(failure){if(status)status.textContent='尚未儲存，請重試';reportOperationError(failure, '出生年月尚未儲存', () => form.isConnected && update());}
     finally {saving=false;}
   };
   form.addEventListener('input',()=>void update());
@@ -1703,9 +1584,7 @@ function bind() {
   bindTrendInteractions();
   bindDividendTooltip();
   document.querySelector('#dividendYear')?.addEventListener('change', event => { dividendYear=event.target.value; render(); });
-  document.querySelector('#marketSymbol')?.addEventListener('change', event => { marketSymbol=event.target.value; marketPriceMonth=null; render(); });
-  document.querySelector('#marketPriceYear')?.addEventListener('change', event => { const firstMonth=[...(cacheFor(marketSymbol)?.prices || [])].map(row=>row.date.slice(0,7)).filter(month=>month.startsWith(event.target.value)).sort().reverse()[0]; marketPriceMonth=firstMonth || null; render(); });
-  document.querySelector('#marketPriceMonth')?.addEventListener('change', event => { const year=document.querySelector('#marketPriceYear')?.value; marketPriceMonth=year ? `${year}-${event.target.value}` : null; render(); });
+  marketBrowser.bind(document);
   document.querySelector('#marketSync')?.addEventListener('click',()=>syncMarket()); document.querySelector('#divSync')?.addEventListener('click',()=>syncMarket());
   const imp = () => filePicker('text/csv,.csv', importCsv); document.querySelector('#emptyImport')?.addEventListener('click',imp); document.querySelectorAll('[data-transaction-import]').forEach(button=>button.addEventListener('click',imp));
   document.querySelector('#aiImportGuide')?.addEventListener('click',()=>{ aiImportGuideOpen=true; render(); });

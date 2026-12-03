@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { buildBundle } = require('./build-static.cjs');
 
@@ -11,12 +12,19 @@ function buildPages({ cloud = true } = {}) {
   if (cloud && process.env.CF_PAGES_BRANCH && process.env.CF_PAGES_BRANCH !== 'main') {
     throw Error('連線版僅允許從 main 分支部署');
   }
-  const html = fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8');
+  const bundle = buildBundle();
+  const styles = fs.readFileSync(path.join(frontendRoot, 'styles.css'));
+  const versions = new Map([['styles.css', styles], ['app.bundle.js', bundle]]);
+  let html = fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8');
+  for (const [name, content] of versions) {
+    const version = createHash('sha256').update(content).digest('hex').slice(0, 16);
+    html = html.replace(`"./${name}"`, `"./${name}?v=${version}"`);
+  }
   const assets = new Map([
     ['index.html', cloud ? html.replace('<head>', '<head>\n    <meta name="stock-journey-storage" content="cloud" />') : html],
-    ['styles.css', fs.readFileSync(path.join(frontendRoot, 'styles.css'))],
+    ['styles.css', styles],
     ['my-stock-transactions.csv', fs.readFileSync(path.join(frontendRoot, 'my-stock-transactions.csv'))],
-    ['app.bundle.js', buildBundle()],
+    ['app.bundle.js', bundle],
   ]);
 
   fs.rmSync(outputDirectory, { recursive: true, force: true });
