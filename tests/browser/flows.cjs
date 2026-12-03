@@ -96,6 +96,9 @@ test('transaction and comparison autocomplete close cleanly and stock dividends 
   await page.goto(origin+'/dist-local/#transactions');
   await page.locator('[data-add-transaction]').first().click();
   const symbol = page.locator('#transactionSymbol');
+  assert.equal(await symbol.inputValue(), '');
+  assert.equal(await symbol.getAttribute('aria-controls'), 'transactionStockSuggestions');
+  assert.equal(await symbol.getAttribute('role'), 'combobox');
   await symbol.fill('005');
   await page.locator('[data-stock-suggestion]').first().waitFor();
   await symbol.press('ArrowDown');
@@ -164,6 +167,12 @@ test('cloud mode keeps a device cache clear and invalid projection input out of 
   await page.getByText(/市場快取已清除/).first().waitFor();
   await navigate(page, 'retirement-calculator');
   const contribution = page.locator('[name="monthlyContribution"]');
+  const chart = page.locator('#projectionRetirementChart');
+  await chart.focus();
+  await chart.press('End');
+  assert.match(await page.locator('#projectionTooltip').innerText(), /100 歲/);
+  await chart.press('Home');
+  assert.equal(await chart.getAttribute('data-active-index'), '0');
   await contribution.fill('1');
   await contribution.fill('');
   assert.equal(await contribution.getAttribute('aria-invalid'), 'true');

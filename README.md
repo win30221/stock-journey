@@ -14,7 +14,7 @@ npm run check
 git diff --check
 ```
 
-`frontend/app.bundle.js` 是由來源模組產生的傳統 JavaScript 腳本，供直接開啟本機網頁使用。請修改來源檔後重新建置，勿直接修改產物。發布新版本時，同步更新 `frontend/index.html` 的樣式與腳本版本參數，避免沿用舊快取。
+`frontend/app.bundle.js` 是由來源模組產生的傳統 JavaScript 腳本，供直接開啟本機網頁使用。請修改來源檔後重新建置，勿直接修改產物。兩種 Pages 建置都會依實際檔案內容產生樣式與腳本的快取版本。
 
 ## Cloudflare Pages 部署
 

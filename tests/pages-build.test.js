@@ -38,9 +38,14 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
     env:{ ...process.env, CF_PAGES_BRANCH:'test-pr', NODE_PATH:path.join(projectRoot, 'node_modules') },
   });
   assert.deepEqual(fs.readdirSync(localOutput).sort(), fs.readdirSync(output).sort());
-  for (const file of fs.readdirSync(localOutput)) {
-    const expected = file === 'index.html' ? path.join(projectRoot, 'frontend', file) : path.join(output, file);
-    assert.deepEqual(fs.readFileSync(path.join(localOutput, file)), fs.readFileSync(expected));
+  for (const dir of [output, localOutput]) {
+    const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+    assert.equal(html.includes('name="stock-journey-storage"'), dir === output);
+    for (const file of ['app.bundle.js', 'styles.css']) {
+      const version = require('node:crypto').createHash('sha256')
+        .update(fs.readFileSync(path.join(dir, file))).digest('hex').slice(0, 16);
+      assert.ok(html.includes(`"./${file}?v=${version}"`));
+    }
   }
   assert.equal(fs.readFileSync(path.join(fixture, 'app.bundle.js'), 'utf8'), 'stale bundle');
 });

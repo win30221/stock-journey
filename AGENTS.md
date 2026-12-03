@@ -37,7 +37,7 @@ npm run test:browser
 git diff --check
 ```
 
-`frontend/app.bundle.js` 是產物，只能透過建置更新。esbuild 從入口的 ESM 匯入自動追蹤執行時模組。發布樣式／腳本變更時更新 `frontend/index.html` 版本參數。
+`frontend/app.bundle.js` 是產物，只能透過建置更新。esbuild 從入口的 ESM 匯入自動追蹤執行時模組。兩種 Pages 建置都會依實際檔案內容產生樣式與腳本的快取版本。
 
 測試集中在 `tests/`，共用環境在 `tests/support/`。計算或儲存語意變更補對應行為回歸；不要只用字串斷言取代行為驗證。`architecture.test.js` 檢查可重用模組的依賴及無瀏覽器匯入能力。
 

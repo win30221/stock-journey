@@ -2,35 +2,16 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const test = require('node:test');
+const { createAppFixture } = require('./support/app-fixture.cjs');
 const vm = require('node:vm');
 
-test('settings and transaction actions avoid legacy string slicing and duplicate IDs', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  assert.match(source, /function chartSettingsPanel\(\)/);
-  assert.doesNotMatch(source, /baseSettingsPage|groupedSettingsPage|legacy\.slice/);
-  assert.doesNotMatch(source, /id="(?:transactionImport|addTransaction)"/);
-  assert.match(source, /data-transaction-import/);
-  assert.match(source, /data-add-transaction/);
-  assert.doesNotMatch(source, /applyBudgetTarget/);
-});
-
-test('manual transaction stock field supports accessible Chinese autocomplete', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const searchSource = fs.readFileSync(path.resolve(__dirname, '../frontend', 'js/app/stock-search.js'), 'utf8');
-  const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
-
-  assert.match(source, /股票代號或名稱/);
-  assert.match(source, /id="transactionSymbol"[^>]+placeholder="例如：0050 或 元大台灣50"[^>]+value="\$\{escapeHtml\(transaction\?\.symbol\|\|''\)\}"/, 'stock symbol should stay empty and show both a symbol and Chinese name as hints');
-  assert.doesNotMatch(source, /placeholder="例如：00878/);
-  assert.match(source, /role="combobox"[^>]+aria-autocomplete="list"[^>]+aria-controls="transactionStockSuggestions"/);
-  assert.match(source, /id="transactionStockSuggestions" role="listbox"/);
-  assert.match(searchSource, /fetchData\('TaiwanStockInfo'\)/);
-  assert.match(searchSource, /nextStockOption\(activeStockSuggestion, event\.key/);
-  assert.match(searchSource, /resolve\(query\)\s*\{\s*return resolveStockQuery\(stockCatalog,\s*query\)/);
-  assert.match(styles, /\.stock-suggestions\s*\{/);
-  assert.match(styles, /\.stock-suggestions button\s*\{[^}]*min-height:\s*44px/);
-  assert.match(styles, /\.transaction-form-grid > label, \.transaction-form-grid > \.transaction-field\s*\{[^}]*align-self:\s*start/, 'desktop form fields should align to the top of each grid row');
-  assert.match(styles, /\.transaction-field\s*\{[^}]*font-size:\s*\.875rem[^}]*font-weight:\s*700/, 'autocomplete field should use readable form-label typography');
+test('empty transactions offer import and manual entry with unique IDs', t => {
+  const {run} = createAppFixture(t);
+  const html = run('transactionsPage()');
+  const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), match => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.match(html, /data-transaction-import/);
+  assert.match(html, /data-add-transaction/);
 });
 
 test('modal content scrolls through its full height on desktop and mobile', () => {
@@ -351,24 +332,12 @@ test('overview renders comprehensive journey progress card with dual task steps'
   assert.match(sandbox.result[2], /class="primary" data-onboarding-action="transactions"/);
 });
 
-test('overview adds a retirement projection summary without removing the detailed calculator', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
-
-  assert.match(source, /function overviewRetirementSnapshot\(\)/);
-  assert.match(source, /calculateRetirementProjection\(projectionInput\(\)\)/);
-  assert.match(source, /retirementSnapshot=onboarding\.isComplete\?overviewRetirementSnapshot\(\):''/);
-  assert.match(source, /class="overview-retirement-card/);
-  assert.match(source, /const actionLabel=isRetiredNow\?'查看完整退休試算 →':'調整試算條件 →';/);
-  assert.match(source, /const title=isRetiredNow\?'現在已具備退休條件'/);
-  assert.match(source, /class="overview-retirement-marker-label"[^>]*>退休<\/b>/);
-  assert.match(source, /function retirementCalculatorPage\(\)/, 'the complete calculator page should remain available');
-  assert.match(source, /id="retirementProjectionForm"/, 'the detailed calculator inputs should not be removed');
-  assert.match(source, /id="projectionRetirementChart"/, 'the detailed projection chart should not be removed');
-  assert.match(styles, /\.overview-retirement-card\s*\{/);
-  assert.match(styles, /\.overview-retirement-marker-label\s*\{[^}]*top:\s*0/);
-  assert.match(styles, /@media \(max-width: 1120px\)[\s\S]*?\.overview-retirement-card\s*\{[^}]*grid-template-columns:\s*1fr/);
-  assert.match(styles, /@media \(max-width: 520px\)[\s\S]*?\.overview-retirement-facts\s*\{[^}]*grid-template-columns:\s*1fr/);
+test('overview and calculator ask for birth month before showing estimates', t => {
+  const {run} = createAppFixture(t);
+  assert.match(run('overviewRetirementSnapshot()'), /id="overviewBirthMonthForm"/);
+  assert.doesNotMatch(run('retirementCalculatorPage()'), /id="projectionRetirementChart"/);
+  run("settings = {...settings, retirementBirthMonthConfirmed:true, retirementBirthMonth:'1961-02'}");
+  assert.match(run('retirementCalculatorPage()'), /id="projectionRetirementChart"/);
 });
 
 test('retirement results require an explicitly confirmed birth month at the moment of value', () => {
@@ -458,62 +427,14 @@ test('styles.css has balanced braces without unclosed selectors', () => {
   assert.equal(openCount, closeCount, 'number of opening braces must match closing braces in styles.css');
 });
 
-test('retirement calculator connects portfolio, budget, projection assumptions and accessible results', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
-  assert.match(source, /'retirement-calculator': '退休試算'/);
-  assert.match(source, /function retirementCalculatorPage\(/);
-  assert.match(source, /currentAssets:m\.market/);
-  assert.match(source, /currentMonthlyExpense:currentMonthlyTarget\(\)/);
-  assert.match(source, /function projectionMonthlyContribution\(\) \{ return normaliseProjectionSetting\(settings\.retirementMonthlyContribution,0,0,10000000\); \}/);
-  assert.doesNotMatch(source, /改用近 12 個月平均/);
-  assert.match(source, /id="retirementProjectionForm"/);
-  assert.match(source, /id="projectionRetirementChart"[^>]*tabindex="0"/);
-  assert.match(source, /class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="\$\{currentYearMonth\(\)\}"/);
-  assert.doesNotMatch(source, /name="lifeExpectancy"/);
-  assert.doesNotMatch(source, /name="targetAge"/);
-  assert.match(source, /autoRetirementAge:true/);
-  assert.match(source, /固定模擬到 100 歲/);
-  assert.match(source, /stage\.addEventListener\('pointermove'/);
-  assert.match(source, /row\.age%10===0/);
-  assert.match(source, /calculatePortfolioSnapshot/);
-  assert.match(source, /function dividendForecast\(\) \{ return portfolioSnapshot\(\)\.dividendForecast; \}/);
-  assert.match(source, /賣股提領率上限/);
-  assert.match(source, /預設 0%/);
-  assert.match(source, /試算方式與公式/);
-  assert.match(source, /function addProjectionMethodInfo/);
-  assert.match(source, /function addNumberSteppers/);
-  assert.match(source, /data-number-step-direction/);
-  assert.match(source, /wrapper\.append\(input,decrease,increase\)/);
-  const numberStepperBinding = source.slice(source.indexOf('function addNumberSteppers'), source.indexOf('function bindRetirementCalculator'));
-  assert.match(numberStepperBinding, /wrapper\.addEventListener\('pointerdown'/);
-  assert.match(numberStepperBinding, /wrapper\.addEventListener\('pointerup'/);
-  assert.match(numberStepperBinding, /wrapper\.addEventListener\('click'/);
-  assert.match(numberStepperBinding, /setInterval/);
-  assert.match(numberStepperBinding, /finishPointerStep/);
-  assert.match(numberStepperBinding, /input\.dispatchEvent\(new Event\('change'/);
-  assert.match(numberStepperBinding, /event\.detail!==0/);
-  assert.doesNotMatch(numberStepperBinding, /lastPointerHandledAt|ignorePointerClickUntil/);
-  assert.match(source, /預期年化總報酬率/);
-  assert.match(source, /正在自動儲存/);
-  assert.doesNotMatch(source, /儲存試算設定/);
-  assert.match(source, /setAttribute\('aria-invalid','true'\)/);
-  assert.match(styles, /\.projection-layout\s*\{/);
-  assert.match(styles, /\.projection-form-grid\s*\{/);
-  assert.match(styles, /\.projection-chart-svg\s*\{/);
-  assert.match(styles, /\.projection-form-grid input\[aria-invalid="true"\]/);
-  assert.match(styles, /\.number-stepper\s*\{/);
-  assert.match(styles, /\.number-stepper input\s*\{[^}]*text-align:\s*center/);
-  assert.match(styles, /\.number-stepper-button:active/);
-  assert.match(styles, /\.projection-retirement-line\s*\{/);
-  assert.match(source, /projection-retirement-label/);
-  assert.match(source, />可退休</);
-  assert.match(styles, /\.projection-retirement-label rect\s*\{/);
-  assert.match(styles, /\.projection-tooltip\s*\{/);
-  assert.match(styles, /\.projection-method\s*\{/);
-  assert.doesNotMatch(source, /projectionYearDetail|projectionYearSelect/);
-  const chartBinding = source.slice(source.indexOf('function bindProjectionChart'), source.indexOf('function bindRetirementCalculator'));
-  assert.doesNotMatch(chartBinding, /\bselect\b/);
+test('projection chart provides a focusable graph and a readable row for every period', t => {
+  const {run} = createAppFixture(t);
+  const count = run('calculateRetirementProjection(projectionInput()).series.length');
+  const html = run('projectionChart(calculateRetirementProjection(projectionInput()))');
+  assert.match(html, /id="projectionRetirementChart"[^>]*tabindex="0"/);
+  assert.match(html, /查看逐年試算明細/);
+  assert.equal((html.match(/scope="row"/g) || []).length, count);
+  assert.match(html, /100 歲/);
 });
 
 test('navigation keeps the two primary input pages together before retirement analysis', () => {
