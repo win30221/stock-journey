@@ -46,7 +46,7 @@ test('budget UI defaults to opt-in, preserves fixed expenses and saves boolean v
   assert.match(run('budgetItemCard(budgetItems[0],0,1)'),/固定金額 · 不隨通膨/);
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING'}}).adjustForInflation`),false);
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING',adjustForInflation:'true'}}).adjustForInflation`),true);
-  assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0])`),'2025-09');
+  assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0],currentYearMonth())`),'2025-09');
 });
 test('budget rate is shared and can be saved without a birth date', async t => {
   const {run}=createAppFixture(t);
@@ -70,6 +70,6 @@ test('budget preferences use three desktop columns and retain responsive layout'
   const path = require('node:path');
   const css = fs.readFileSync(path.resolve(__dirname,'../frontend/styles.css'),'utf8');
   assert.match(css,/\.budget-goal-settings \.settings-preference-grid\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(css,/@media \(min-width: 801px\) and \(max-width: 1120px\)\s*\{\s*\.budget-inflation-setting\s*\{\s*grid-column: 1 \/ -1;/);
+  assert.match(css,/@media \(min-width: 801px\) and \(max-width: 1220px\)\s*\{\s*\.budget-inflation-setting\s*\{\s*grid-column: 1 \/ -1;/);
   assert.match(css,/\.settings-preference-grid\s*\{\s*grid-template-columns: 1fr;/);
 });

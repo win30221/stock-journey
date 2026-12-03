@@ -1,15 +1,31 @@
-import { clearRecords, getAllRecords, removeRecord, removeRecords, replaceAllRecords, saveRecord, saveRecords } from '../lib/storage.js';
+import { readCollections, addImportedRecords, patchStoredRecord, clearRecords, getAllRecords, removeRecord, removeRecords, replaceAllRecords, saveRecord, saveRecords } from '../lib/storage.js';
 
 let cloudDataStore = null;
+const pendingPersonalWrites = new Set();
+function trackPersonalWrite(promise) {
+  pendingPersonalWrites.add(promise);
+  return promise.finally(() => pendingPersonalWrites.delete(promise));
+}
+export async function waitForPersonalWrites() {
+  while (pendingPersonalWrites.size) await Promise.allSettled([...pendingPersonalWrites]);
+}
+export function addTransactionImport(records) {
+  return trackPersonalWrite(cloudDataStore ? cloudDataStore.addImport(records) : addImportedRecords(records));
+}
+export function patchBudgetPlan(current, changes) {
+  const write = cloudDataStore ? cloudDataStore.patchRecord('budgetPlans', current, changes) : patchStoredRecord('budgetPlans', current, changes);
+  return trackPersonalWrite(write);
+}
 
 export function useCloudDataStore(store) {
   cloudDataStore = store;
 }
 
-export async function readLocalPersonalData() {
-  const names = ['transactions', 'settings', 'budgetPlans', 'budgetItems'];
-  const values = await Promise.all(names.map(name => getAllRecords(name)));
-  return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+export function readLocalPersonalData() {
+  return readCollections(['transactions', 'settings', 'budgetPlans', 'budgetItems']);
+}
+export function readPersonalBackup() {
+  return cloudDataStore ? cloudDataStore.readBackup() : readLocalPersonalData();
 }
 
 function createBrowserRepository(storeName) {
@@ -23,8 +39,10 @@ function createBrowserRepository(storeName) {
     clear: () => clearRecords(storeName),
   };
   return Object.freeze(Object.fromEntries(Object.keys(local).map(method => [method, (...args) => {
-    if (cloudDataStore && storeName !== 'marketCache') return cloudDataStore.repository(storeName)[method](...args);
-    return local[method](...args);
+    if (storeName === 'marketCache') return local[method](...args);
+    const repository = cloudDataStore ? cloudDataStore.repository(storeName) : local;
+    const result = repository[method](...args);
+    return method === 'list' || method === 'first' ? result : trackPersonalWrite(result);
   }])));
 }
 
@@ -36,9 +54,12 @@ export const marketCacheRepository = createBrowserRepository('marketCache');
 export const budgetPlanRepository = createBrowserRepository('budgetPlans');
 export const budgetItemRepository = createBrowserRepository('budgetItems');
 
-export function replaceBrowserData(data) {
+export async function replaceBrowserData(data) {
   if (cloudDataStore) {
-    return cloudDataStore.replace(data).then(() => clearRecords('marketCache'));
+    await cloudDataStore.replace(data);
+    try { await clearRecords('marketCache'); }
+    catch (cacheError) { return { cacheError }; }
+    return {};
   }
   return replaceAllRecords({
     transactions:data.transactions || [],

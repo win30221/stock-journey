@@ -37,10 +37,12 @@ export function createCloudDataStore({ request, onWriteState = () => {} }) {
     const write = writes.then(async () => {
       await read();
       const next = copy(snapshot);
-      change(next);
+      const value = change(next);
+      if (value === false) return false;
       const result = await request('/api/data', { method:'PUT', body:{ revision, data:next } });
       snapshot = next;
       revision = result.revision;
+      return value;
     });
     const observed = write.catch(error => {
       writeError = error;
@@ -89,6 +91,29 @@ export function createCloudDataStore({ request, onWriteState = () => {} }) {
 
   return {
     repository,
+    async readBackup() {
+      await writes;
+      // Export the latest committed account data without advancing the editing revision.
+      return (await request('/api/data')).data;
+    },
+    patchRecord(name, fallback, changes) {
+      return mutate(data => {
+        const index = data[name].findIndex(record => record.id === fallback.id);
+        const next = { ...(data[name][index] || fallback), ...changes };
+        if (index < 0) data[name].push(next);
+        else data[name][index] = next;
+        return copy(next);
+      });
+    },
+    addImport(records) {
+      return mutate(data => {
+        const fingerprint = records[0]?.importFileFingerprint;
+        if (!fingerprint) throw Error('CSV 缺少檔案識別');
+        if (data.transactions.some(row => row.importFileFingerprint === fingerprint)) return false;
+        data.transactions.push(...copy(records));
+        return true;
+      });
+    },
     replace(data) {
       const replacement = copy(data);
       return mutate(next => {

@@ -1,14 +1,7 @@
 import { isIsoCalendarDate } from './transaction-validation.js';
 import { splitAdjustedPrice, splitCoverageComplete } from './splits.js';
 
-export function normaliseComparisonDividends(rows) {
-  return rows.map(row => ({
-    cash: Number(row.cash ?? (Number(row.CashEarningsDistribution || 0) + Number(row.CashStatutorySurplus || 0))),
-    stock: Number(row.stock ?? (Number(row.StockEarningsDistribution || 0) + Number(row.StockStatutorySurplus || 0))),
-    exDate: row.exDate || row.CashExDividendTradingDate || null,
-    stockExDate: row.stockExDate || row.StockExDividendTradingDate || null,
-  })).filter(row => row.cash > 0 || row.stock > 0);
-}
+export { normaliseMarketDividends as normaliseComparisonDividends } from './dividends.js';
 
 function dividendCoverageComplete(cache, from, through) {
   return Boolean(!cache?.dividendError && cache?.dividendCoverageFrom <= from

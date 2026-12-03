@@ -7,7 +7,37 @@ const STORE_NAMES = ['transactions', 'settings', 'marketCache', 'budgetPlans', '
 let databasePromise = null;
 let backendPromise = null;
 
-function localKey(name) { return LOCAL_PREFIX + name; }
+const ACTIVE_SLOT = LOCAL_PREFIX + 'active';
+function activeSlot() { return localStorage.getItem(ACTIVE_SLOT) || ''; }
+function localKey(name, slot = activeSlot()) {
+  return slot ? LOCAL_PREFIX + slot + ':' + name : LOCAL_PREFIX + name;
+}
+function withLocalWrite(action) {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(DB_NAME + ':local-write', action) : action();
+}
+function discardSlot(slot) {
+  for (const name of STORE_NAMES) {
+    try { localStorage.removeItem(localKey(name, slot)); } catch { /* An inactive slot can be reclaimed later. */ }
+  }
+}
+function replaceLocalRecords(recordsByStore) {
+  const previous = activeSlot();
+  const next = previous === 'a' ? 'b' : 'a';
+  // A failed staging write cannot change what a reload sees.
+  try {
+    for (const name of STORE_NAMES) {
+      const value = Object.hasOwn(recordsByStore, name) ? JSON.stringify(recordsByStore[name]) : localStorage.getItem(localKey(name, previous));
+      if (value == null) localStorage.removeItem(localKey(name, next));
+      else localStorage.setItem(localKey(name, next), value);
+    }
+    localStorage.setItem(ACTIVE_SLOT, next);
+  } catch (error) {
+    discardSlot(next);
+    throw error;
+  }
+  discardSlot(previous);
+}
 function localRead(name) {
   const raw = localStorage.getItem(localKey(name));
   if (raw == null) return [];
@@ -68,6 +98,17 @@ async function indexedTransaction(storeNames, mode, action) {
   return result;
 }
 
+export async function readCollections(names) {
+  if (await storageBackend() === 'local') {
+    return withLocalWrite(() => Object.fromEntries(names.map(name => [name, localRead(name)])));
+  }
+  const database = await openDb();
+  const tx = database.transaction(names, 'readonly');
+  const reads = names.map(name => requestResult(tx.objectStore(name).getAll()));
+  const [values] = await Promise.all([Promise.all(reads), transactionDone(tx)]);
+  return Object.fromEntries(names.map((name, index) => [name, values[index]]));
+}
+
 export async function getAllRecords(name) {
   if (await storageBackend() === 'local') return localRead(name);
   const database = await openDb();
@@ -75,47 +116,79 @@ export async function getAllRecords(name) {
 }
 
 export async function saveRecords(name, values) {
-  if (await storageBackend() === 'local') {
+  if (await storageBackend() === 'local') return withLocalWrite(() => {
     const rows = localRead(name);
     const byId = new Map(rows.map(row => [row.id, row]));
     values.forEach(value => byId.set(value.id, value));
     localWrite(name, [...byId.values()]);
-    return;
-  }
+  });
   await indexedTransaction([name], 'readwrite', transaction => values.forEach(value => transaction.objectStore(name).put(value)));
 }
 
 export async function saveRecord(name, value) { return saveRecords(name, [value]); }
 
+export async function addImportedRecords(records) {
+  const fingerprint = records[0]?.importFileFingerprint;
+  if (!fingerprint) throw Error('CSV 缺少檔案識別');
+  const isDuplicate = rows => rows.some(row => row.importFileFingerprint === fingerprint);
+  if (await storageBackend() === 'local') return withLocalWrite(() => {
+    const rows = localRead('transactions');
+    if (isDuplicate(rows)) return false;
+    localWrite('transactions', [...rows, ...records]);
+    return true;
+  });
+  let inserted = false;
+  await indexedTransaction(['transactions'], 'readwrite', transaction => {
+    const store = transaction.objectStore('transactions');
+    const read = store.getAll();
+    read.onsuccess = () => {
+      if (isDuplicate(read.result)) return;
+      records.forEach(row => store.add(row));
+      inserted = true;
+    };
+  });
+  return inserted;
+}
+
+export async function patchStoredRecord(name, fallback, changes) {
+  if (await storageBackend() === 'local') return withLocalWrite(() => {
+    const rows = new Map(localRead(name).map(record => [record.id, record]));
+    const next = { ...(rows.get(fallback.id) || fallback), ...changes };
+    rows.set(next.id, next);
+    localWrite(name, [...rows.values()]);
+    return next;
+  });
+  let next;
+  await indexedTransaction([name], 'readwrite', transaction => {
+    const store = transaction.objectStore(name);
+    const read = store.get(fallback.id);
+    read.onsuccess = () => {
+      next = { ...(read.result || fallback), ...changes };
+      store.put(next);
+    };
+  });
+  return next;
+}
+
 export async function removeRecords(name, ids) {
-  if (await storageBackend() === 'local') {
+  if (await storageBackend() === 'local') return withLocalWrite(() => {
     const removed = new Set(ids);
     localWrite(name, localRead(name).filter(row => !removed.has(row.id)));
-    return;
-  }
+  });
   await indexedTransaction([name], 'readwrite', transaction => ids.forEach(id => transaction.objectStore(name).delete(id)));
 }
 
 export async function removeRecord(name, id) { return removeRecords(name, [id]); }
 
 export async function clearRecords(name) {
-  if (await storageBackend() === 'local') { localStorage.removeItem(localKey(name)); return; }
+  if (await storageBackend() === 'local') return withLocalWrite(() => localStorage.removeItem(localKey(name)));
   await indexedTransaction([name], 'readwrite', transaction => transaction.objectStore(name).clear());
 }
 
 export async function replaceAllRecords(recordsByStore) {
   const names = Object.keys(recordsByStore);
   if (names.some(name => !STORE_NAMES.includes(name))) throw Error('Unknown storage collection');
-  if (await storageBackend() === 'local') {
-    const previous = new Map(names.map(name => [name, localStorage.getItem(localKey(name))]));
-    const serialized = new Map(names.map(name => [name, JSON.stringify(recordsByStore[name])]));
-    try { names.forEach(name => localStorage.setItem(localKey(name), serialized.get(name))); }
-    catch (error) {
-      names.forEach(name => { const value=previous.get(name); if (value == null) localStorage.removeItem(localKey(name)); else localStorage.setItem(localKey(name), value); });
-      throw error;
-    }
-    return;
-  }
+  if (await storageBackend() === 'local') return withLocalWrite(() => replaceLocalRecords(recordsByStore));
   await indexedTransaction(names, 'readwrite', transaction => names.forEach(name => {
     const store = transaction.objectStore(name);
     store.clear();

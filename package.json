@@ -1,0 +1,14 @@
+{
+  "name": "stock-journey",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-static.cjs",
+    "test": "node --test tests/*.test.js",
+    "check": "node scripts/build-static.cjs --check",
+    "test:browser": "node scripts/build-pages.cjs && node scripts/build-pages.cjs --local && node --test tests/browser/flows.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.56.1"
+  }
+}

@@ -1,6 +1,6 @@
 # 開發與 Next.js 遷移指南
 
-本指南供維護者與 AI agent 共用。連線版最新資料契約與部署方式見 [Cloudflare 部署指南](cloudflare-pages.md)。閱讀順序為根目錄 `AGENTS.md` → 本文件 → 目標模組及相關測試。更新日期：2026-11-10。
+本指南供維護者與 AI agent 共用。連線版最新資料契約與部署方式見 [Cloudflare 部署指南](cloudflare-pages.md)。閱讀順序為根目錄 `AGENTS.md` → 本文件 → 目標模組及相關測試。
 
 ## 現在的架構
 
@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-  Entry[app.js：畫面與操作協調] --> Model[portfolio-model：組合摘要資料]
+  Entry[dashboard.js 畫面與操作協調] --> Model[portfolio-model：組合摘要資料]
   Entry --> Settings[settings：正規化與設定 store]
   Entry --> Tasks[async-state：取消與自動儲存]
   Entry --> UI[components / stock-search：瀏覽器互動]
@@ -30,7 +30,7 @@ flowchart TD
 | `frontend/js/app/async-state.js` | 可取消工作與延遲儲存 | 保留控制邏輯，接上 React 的建立與清理生命週期 |
 | `frontend/js/repositories/browser.js` | 現有瀏覽器資料存取 | 初期沿用；雲端化時新增有相同契約的介面 |
 | `frontend/js/services/finmind.js` | 市場請求、逾時與取消 | 決定留在客戶端或由伺服器代理，保留錯誤語意 |
-| `frontend/app.js`、`frontend/js/components/`、`frontend/js/app/stock-search.js` | HTML、DOM、路由與 UI 狀態 | 按功能改寫成 React 元件／hooks |
+| `frontend/js/app/dashboard.js`、`frontend/js/components/`、`frontend/js/app/stock-search.js` | HTML、DOM、路由與 UI 狀態 | 按功能改寫成 React 元件／hooks |
 | `frontend/styles.css` | 目前樣式與設計 token | 先保留視覺結果，再按元件範圍整理 |
 | `scripts/build-static.cjs`、`frontend/app.bundle.js` | 支援本機 HTML 的建置 | 正式切換交付方式後交由 Next.js 建置取代 |
 
@@ -49,7 +49,7 @@ flowchart TD
 - `replace(snapshot)`：替換記憶體狀態並通知，不寫入 repository。
 - `whenIdle()`：等待已排隊寫入結束；寫入錯誤由各次 `save()` 的呼叫端處理。
 
-快照視為唯讀，不得直接修改 `getSnapshot()` 的屬性。`frontend/app.js` 現階段由訂閱更新讀取參照，畫面不再自行修改設定預設值。
+快照視為唯讀，不得直接修改 `getSnapshot()` 的屬性。`frontend/js/app/dashboard.js` 現階段由訂閱更新讀取參照，畫面不再自行修改設定預設值。
 
 載入流程先等待寫入，記住 revision，再讀 repository；資料返回時只有 revision 仍相同才套用設定。清除／還原另須等待舊寫入與資料遷移後再替換。`replace()` 本身不是取消請求或中止寫入的工具。
 
@@ -67,7 +67,16 @@ flowchart TD
 
 `asOfDate` 控制持股、價格與分割的計算基準，股息報表仍保留已公告的未來發放項目。因此整份摘要不是只含過去資料的歷史損益報表；歷史資產曲線由 `calculateTrendHistory` 產生。
 
-目前 `frontend/app.js` 依交易陣列、快取陣列、日期與股息依據快取摘要。更新資料時必須替換陣列參照，否則快取不會失效。核心輸出為普通資料物件，方便未來作為 API 回應或畫面 props。
+目前 `frontend/js/app/dashboard.js` 依交易陣列、快取陣列、日期與股息依據快取摘要。更新資料時必須替換陣列參照，否則快取不會失效。核心輸出為普通資料物件，方便未來作為 API 回應或畫面 props。
+
+## 可直接沿用的資料契約
+
+- `domain/projection-input.js` 將表單值與指定年月轉為試算輸入。`domain/retirement.js` 在可行性判定與逐年明細中共用同一期間計算。第一段按實際月數計入報酬、股息、提領與生活費，`periodStart` 與 `periodMonths` 可用於表格或圖表。
+- `domain/budget-items.js` 維護項目排序與幣值基準月。`components/budget-editor.js` 負責目前的 HTML，`components/form-drafts.js` 在記憶體保存本次操作的表單輸入。切頁或重新繪製時可還原，儲存、取消或成功替換資料時清除。
+- `domain/dividends.js` 處理盈餘與公積發放的現金、股票股利，以及各自的除權息日。舊版行情保留價格與分割資訊，下次同步重建股利。
+- `readBackupPayload` 由 JSON 還原與帳號 API 共用。舊預算缺少計畫 ID 時可配對至唯一計畫。指定不存在的計畫或含多份計畫時，載入會回報錯誤。
+- `app/backup-export.js` 將一次讀取的資料快照轉成 schema 3 備份，保留交易來源、計畫、通膨與圖表偏好。`app/import-transactions.js` 接受檔案讀取、資料庫與確認函式。重複檔檢查與新增在同一次儲存操作執行。完整替換本機 fallback 資料時先寫入另一組資料，最後切換讀取指標。雲端沿用 revision 比對，行情同步狀態儲存在裝置端。
+- `npm run build` 使用 esbuild 從 `frontend/app.js` 的 ESM 匯入產生傳統腳本。`npm run check` 驗證產物是否與來源一致。`tests/architecture.test.js` 在沒有 DOM 或網路的環境下檢查共用模組。
 
 ## 建議的遷移順序
 
@@ -75,14 +84,14 @@ flowchart TD
 2. **先遷移設定頁。** 接上 settings store、錯誤／重試與瀏覽器 repository，驗證訂閱及卸載時的儲存處理。
 3. **逐頁遷移總覽、交易、預算與試算。** HTML 字串改成 React 元件，事件改成 React handlers，頁面草稿留在元件狀態；計算仍呼叫原核心。
 4. **遷移同步及互動生命週期。** 明確定義控制器的建立、取消與清理，涵蓋下列清單。
-5. **另一步加入登入與雲端資料。** 實作 API、使用者權限、資料庫及資料遷移，保留備份匯入入口。Next.js 本身不會將本機資料自動上傳或同步。
+5. **接上既有帳號與資料介面。** 使用既有 session、D1 API 與 revision 檢查，保留本機模式與 JSON 備份匯入。
 6. **驗收後移除舊入口與建置。** 保留 domain／store 測試，將 DOM 模擬及字串結構測試逐步換成 React 互動與真實瀏覽器測試。
 
 新專案可採 `src/app/` 放路由，`src/components/` 放 React 元件，`src/domain/` 放計算，`src/application/` 放設定與摘要組合，`src/data/` 放客戶端／伺服器資料介面。這是未來建議布局，目前目錄尚未改成這套結構。
 
 ## 尚未完成的生命週期工作
 
-目前 `frontend/app.js` 仍有模組層級 UI 狀態，匯入會讀取 DOM、註冊事件並啟動載入。它不能直接匯入 Server Component，也尚未提供可重複 mount/dispose 的介面。
+`frontend/app.js` 呼叫 `startDashboard()` 註冊事件並啟動載入。`frontend/js/app/dashboard.js` 仍有模組層級 UI 狀態，匯入時會讀取 DOM。它不能直接匯入 Server Component，也尚未提供可重複 mount/dispose 的介面。
 
 將現有畫面暫時嵌入 React 前，至少需要完成：
 
@@ -120,7 +129,7 @@ Next.js 靜態匯出可繼續使用靜態主機，但應規劃透過網址開啟
 
 ## 驗證方式
 
-在專案根目錄執行 `node scripts/build-static.cjs`、`node --test`、`node scripts/build-static.cjs --check`、`git diff --check`。連線版驗證環境為 Node.js 24.14.1。
+使用 Node.js 24，首次執行 `npm ci`。由根目錄執行 `npm run build`、`npm test`、`npm run check` 與 `git diff --check`。`npm run test:browser` 以 Chromium 驗證兩種 Pages 建置與直接開啟 HTML 的操作。
 
 - `tests/architecture.test.js`：阻止可重用模組依賴畫面／儲存／網路，檢查無瀏覽器環境匯入。
 - `tests/settings-store.test.js`：設定訂閱、寫入排隊、失敗恢復與實例隔離。
@@ -139,18 +148,18 @@ Next.js 靜態匯出可繼續使用靜態主機，但應規劃透過網址開啟
 - 持股、市值、逐筆與群組損益、資產走勢、股息收取及預估股息都使用相同分割規則。`calculateHoldingGroups(transactions, marketCaches, asOfDate)` 支援日期與事件輸入；舊單參數呼叫仍可用。`calculatePortfolioSnapshot` 的持股和最新價格現以 `asOfDate` 截取，價格再換成該日股數基準；已公告的未來股息仍保留供畫面呈現。
 - 配息領取按除息資格日持股計算，不以發放日股數代替。近 12 個月預估股息會把歷史每股配息換算成目前股數基準；配息與分割資料都完整時才顯示完整退休試算。行情表保留未還原 OHLC，分割日加標記，行情漲跌幅改用同基準的前收盤價。
 - `frontend/js/domain/comparison.js`：計算 2～5 檔的共同起訖交易日，以分割調整後價格起算 0%。中間缺價為 `null`，不補 0、不畫連接線。支援 `mode: price | cash | stock | total`，分別為純股價、現金再投入、配股、兩者皆含；未傳 mode 時保留 `reinvestDividends`／`reinvest` 的舊布林入口（true 對應 total）。`normaliseComparisonDividends(rows)` 加總盈餘及公積股利，分別保留 `exDate` 與 `stockExDate`。現金於除息日收盤價買入小數股，股票股利於除權日以每 10 元換算 1 股；同日所有股利使用相同資格股數，不讓同日新股再次領息。現金事件缺當日價格、所選股利缺日期或覆蓋不足時停止計算；其他缺價日保留曲線缺口。
-- `frontend/js/app/comparison-page.js`：搜尋、多選、日期、股息再投入切換、圖表與浮動 tooltip。依賴透過參數注入；直接沿用 `stockSearch.suggestions()`／`resolve()` 與 FinMind service。提供現金再投入與配股兩個獨立按鈕，均使用 aria-pressed。任一開啟時查詢 `TaiwanStockDividend`（1990-01-01 至 2100-01-01），涵蓋來源已公告的完整資料，避免 API 的權利分派基準日篩選漏掉圖表期末除息；覆蓋僅確認至傳入的市場日期，不宣稱未來資料完整。比較股利只沿用本頁工作階段的完整格式，不沿用持股頁舊快取。切換選項先取消舊工作，等待結束後以固定 mode 重新計算；revision 防止清除／日期修改後復活。成功快照在工作階段內重用，清除或重新開啟會重新取得公告修訂。清除／還原時由 `replaceDataSafely()` 取消比較請求並清空工作階段快取，避免舊回應復活。
+- `frontend/js/app/comparison-page.js`：搜尋、多選、日期、股息再投入切換、圖表與浮動 tooltip。依賴透過參數注入；直接沿用 `stockSearch.suggestions()`／`resolve()` 與 FinMind service。提供現金再投入與配股兩個獨立按鈕，均使用 aria-pressed。任一開啟時查詢 `TaiwanStockDividend`（1990-01-01 至 2100-01-01），涵蓋來源已公告的完整資料，避免 API 的權利分派基準日篩選漏掉圖表期末除息；覆蓋僅確認至傳入的市場日期，不宣稱未來資料完整。比較頁可沿用新版且涵蓋整個查詢期間的持股股利快取，覆蓋不足時重新查詢。切換選項先取消舊工作，等待結束後以固定 mode 重新計算；revision 防止清除／日期修改後復活。成功快照在工作階段內重用，清除或重新開啟會重新取得公告修訂。清除／還原時由 `replaceDataSafely()` 取消比較請求並清空工作階段快取，避免舊回應復活。
 - 股票比較使用 `#stock-comparison`，側欄位於「額外工具」。圖表同時提供鍵盤、觸控、文字摘要和每日資料表。切換日期／標的會清除舊結果並取消請求；分割或股息查詢失敗會阻止產生誤導曲線。
 - 原本已把分割股數人工當作「配股」記入的資料不會自動刪除或猜測修正；畫面明確提醒核對，避免重複加股。
 
-新增回歸在 `tests/splits-comparison.test.js` 與 `tests/sync-lifecycle-regression.test.js`，涵蓋分割同日買進、多次分割／反分割、舊價格換算、股息基準、浮動 tooltip、缺價、失敗重試與同步取消。根目錄三份過時測試入口改為轉用 `tests/` 的維護版本，避免繼續測試舊版拼接方式。
+新增回歸在 `tests/splits-comparison.test.js` 與 `tests/sync-lifecycle-regression.test.js`，涵蓋分割同日買進、多次分割／反分割、舊價格換算、股息基準、浮動 tooltip、缺價、失敗重試與同步取消。回歸測試集中由 `tests/` 執行。
 
 比較日期是查詢範圍，不受交易日曆最新日期的 `max` 限制。結束日可晚於最新行情，使用範圍內共同可用的起訖交易日並顯示實際區間；分割涵蓋檢查也以實際終日為準。查詢未來／尚無行情日期時，不把尚未涵蓋的日期寫成已完成快取，下次仍能查得新價格。
 
 ## 共用持股走勢（2026-11-10）
 
 - `frontend/js/components/asset-trend-chart.js` 的 `createAssetTrendChart` 為瀏覽器 UI 元件；首頁、整檔持股及單筆交易共用繪圖與操作。透過 getter 注入交易、行情、設定、台北日期與掛載容器；不同實例各自保留頻率、期間及明細狀態。彈出視窗使用獨立的 ID 前綴。
-- `render()` 產生圖表 HTML，插入容器後呼叫 `bind()`；`repaint()` 更新目前容器，`dispose()` 移除事件監聽並取消動畫與拖曳。容器被替換或視窗關閉前必須呼叫 `dispose()`。這只是圖表生命週期，不代表整個 `frontend/app.js` 已完成 mount/dispose。
+- `render()` 產生圖表 HTML，插入容器後呼叫 `bind()`；`repaint()` 更新目前容器，`dispose()` 移除事件監聽並取消動畫與拖曳。容器被替換或視窗關閉前必須呼叫 `dispose()`。這只是圖表生命週期，不代表整個 `frontend/js/app/dashboard.js` 已完成 mount/dispose。
 - `calculateTrendHistory` 每筆資料新增 `cost`，表示該日累積取得成本（含手續費與再投入）；分割不改變成本。首頁保留原本外部投入成果口徑，持股／單筆使用取得成本計算帳面報酬並繪製成本線。
 - 單筆僅納入選定交易，不推定後續再投入或配股的歸屬。整檔納入該股票全部交易；兩者的帳面損益皆不加計現金股息，零成本交易不顯示無限大的報酬率。缺價沿用成本估算，已知分割套用原有校正規則。備份格式不變。
 
@@ -158,7 +167,7 @@ Next.js 靜態匯出可繼續使用靜態主機，但應規劃透過網址開啟
 
 兩種模式共用開發與部署分支 `main`。原本根目錄前端全部移入 `frontend/`，建置產物為 `frontend/app.bundle.js`；測試與建置指令仍由根目錄執行。上述 Next.js 遷移計畫屬未來工作，連線版不以遷移框架為前置條件。
 
-`frontend/js/repositories/cloud.js` 管理單頁的帳號快照、寫入排隊及伺服器 revision；`browser.js` 保留既有方法，登入後把個人資料轉交 cloud store，市場快取維持本機。`frontend/js/app/cloud-session.js` 管理 HTTP、雲端模式判斷及 Google script 載入。`frontend/app.js` 協調登入畫面、啟動與登出，切換帳號透過重新載入清除整個舊生命週期。API 失敗不改用本機儲存。
+`frontend/js/repositories/cloud.js` 管理單頁的帳號快照、寫入排隊及伺服器 revision；`browser.js` 保留既有方法，登入後把個人資料轉交 cloud store，市場快取維持本機。`frontend/js/app/cloud-session.js` 管理 HTTP、雲端模式判斷及 Google script 載入。`frontend/js/app/dashboard.js` 協調登入畫面、啟動與登出，切換帳號透過重新載入清除整個舊生命週期。API 失敗不改用本機儲存。
 
 `backend/server/api.mjs` 管理 HTTP、Origin／session／帳號驗證及 D1；`google-auth.mjs` 使用 Web Crypto 驗證 Google ID token。後端只匯入 frontend 內不依賴瀏覽器的既有 domain 驗證及常數，不匯入 app.js 或 UI。若未來獨立發布前後端，可再把這些純核心移到 shared，目前避免複製規則。D1 個人資料為 512 KiB 內的 versioned JSON 快照，單次 SQL compare-and-swap 確保清除／還原原子性；目前不是逐筆 SQL 表，也不提供離線合併。
 

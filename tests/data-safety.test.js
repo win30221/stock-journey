@@ -85,7 +85,7 @@ test('local storage bulk replacement rolls back all collections on failure', asy
   global.localStorage = {
     getItem:key => values.get(key) ?? null,
     setItem:(key, value) => {
-      if (key === 'srd-file-fallback:settings' && failOnce) { failOnce=false; throw Error('quota'); }
+      if (key.endsWith(':settings') && failOnce) { failOnce=false; throw Error('quota'); }
       values.set(key, value);
     },
     removeItem:key => values.delete(key),

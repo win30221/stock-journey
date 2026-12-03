@@ -12,7 +12,7 @@ export function checkedThrough(cache, kind) { return cache?.[`${kind}CheckedThro
 export function dateMin(...dates) { return dates.filter(Boolean).sort()[0]||null; }
 export function dateMax(...dates) { return dates.filter(Boolean).sort().at(-1)||null; }
 export function mergeRows(existing, incoming, key) { const rows=new Map((existing||[]).map(row=>[key(row),row]));(incoming||[]).forEach(row=>rows.set(key(row),row));return [...rows.values()]; }
-export function dividendKey(row) { return row.id || [row.exDate||'',row.paymentDate||'',row.announcementDate||''].join('|'); }
+export function dividendKey(row) { return row.id || [row.exDate||'',row.stockExDate||'',row.paymentDate||'',row.announcementDate||''].join('|'); }
 
 export function createMarketSyncPlan({ cache = {}, transactionStart, target, force = false }) {
   const historyStart = dateMin(transactionStart, target);

@@ -23,7 +23,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   fs.mkdirSync(output);
   fs.writeFileSync(path.join(output, 'private.csv'), 'stale personal file');
 
-  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')]);
+  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, NODE_PATH:path.join(projectRoot, 'node_modules') } });
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
     'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css',
@@ -33,5 +33,14 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
     assert.deepEqual(fs.readFileSync(path.join(output, file)), fs.readFileSync(path.join(projectRoot, 'frontend', file)));
   }
   assert.match(fs.readFileSync(path.join(output, 'index.html'), 'utf8'), /name="stock-journey-storage" content="cloud"/);
+  const localOutput = path.join(fixture, 'dist-local');
+  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs'), '--local'], {
+    env:{ ...process.env, CF_PAGES_BRANCH:'test-pr', NODE_PATH:path.join(projectRoot, 'node_modules') },
+  });
+  assert.deepEqual(fs.readdirSync(localOutput).sort(), fs.readdirSync(output).sort());
+  for (const file of fs.readdirSync(localOutput)) {
+    const expected = file === 'index.html' ? path.join(projectRoot, 'frontend', file) : path.join(output, file);
+    assert.deepEqual(fs.readFileSync(path.join(localOutput, file)), fs.readFileSync(expected));
+  }
   assert.equal(fs.readFileSync(path.join(fixture, 'app.bundle.js'), 'utf8'), 'stale bundle');
 });

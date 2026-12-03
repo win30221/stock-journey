@@ -1,5 +1,7 @@
+import { closeStockOptions, nextStockOption } from './stock-search.js';
 import { createCancellableTask } from './async-state.js';
-import { calculateStockComparison, normaliseComparisonDividends } from '../domain/comparison.js';
+import { calculateStockComparison } from '../domain/comparison.js';
+import { normaliseMarketDividends, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
 import { normaliseSplitEvents } from '../domain/splits.js';
 import { escapeHtml } from '../lib/format.js';
 import { shiftDate } from '../lib/date.js';
@@ -99,8 +101,9 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
           progress = `取得 ${stock.symbol} 每日價格${mode !== 'price' ? '與股息' : ''}（${caches.length + 1} / ${stocks.length}）`;
           repaint();
           const cached = [...sessionCaches, ...getCaches()].find(cache => cache.symbol === stock.symbol && cache.priceCoverageFrom <= from && cache.priceCheckedThrough >= through);
-          // Portfolio caches use an older dividend shape; only reuse this page's full snapshots.
-          const dividendCache = sessionCaches.find(cache => cache.symbol === stock.symbol);
+          const dividendCache = [...sessionCaches, ...getCaches()].find(cache =>
+            cache.symbol === stock.symbol && cache.dividendSchemaVersion === DIVIDEND_CACHE_VERSION &&
+            cache.dividendCoverageFrom <= from && cache.dividendCheckedThrough >= target);
           const hasPrice = Boolean(cached && cached.priceCoverageFrom <= from && cached.priceCheckedThrough >= through);
           const hasDiv = Boolean(dividendCache && dividendCache.dividendCheckedThrough >= target);
           const needPrice = !hasPrice;
@@ -117,7 +120,7 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
           let dividendCheckedThrough = dividendCache?.dividendCheckedThrough || null;
           if (needDiv) {
             if (!Array.isArray(divRows)) throw Error('股息資料格式錯誤，請重新比較。');
-            dividends = normaliseComparisonDividends(divRows);
+            dividends = normaliseMarketDividends(divRows);
             // Include announced record dates beyond the chart end; filter by ex-date in the domain.
             dividendCoverageFrom = '1990-01-01';
             dividendCheckedThrough = target;
@@ -132,6 +135,7 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
             splitCheckedThrough: verifiedThrough,
             dividends,
             dividendCoverageFrom,
+            dividendSchemaVersion:dividendCheckedThrough ? DIVIDEND_CACHE_VERSION : null,
             dividendCheckedThrough,
           });
         }
@@ -230,18 +234,25 @@ export function createComparisonPage({ stockSearch, fetchData, getCaches, getTar
     input.addEventListener('blur', () => setTimeout(() => {
       if (document.querySelector('#comparisonQuery') !== input) return;
       const list = document.querySelector('#comparisonSuggestions');
-      if (list) list.hidden = true;
-      input.setAttribute('aria-expanded', 'false');
+      closeStockOptions(input, list);
+      activeSuggestion = -1;
     }, 140));
     input.addEventListener('keydown', event => {
       const rows = suggestions();
       if (['ArrowDown', 'ArrowUp'].includes(event.key) && rows.length) {
         event.preventDefault();
-        activeSuggestion = (activeSuggestion + (event.key === 'ArrowDown' ? 1 : rows.length - 1) + rows.length) % rows.length;
+        if (document.querySelector('#comparisonSuggestions')?.hidden) renderSuggestions();
+        activeSuggestion = nextStockOption(activeSuggestion, event.key, rows.length);
         document.querySelectorAll('[data-comparison-option]').forEach((button, index) => button.setAttribute('aria-selected', String(index === activeSuggestion)));
         input.setAttribute('aria-activedescendant', `comparisonOption${activeSuggestion}`);
-      } else if (event.key === 'Enter') { event.preventDefault(); add(activeSuggestion >= 0 ? rows[activeSuggestion] : undefined); }
-      else if (event.key === 'Escape') { document.querySelector('#comparisonSuggestions').hidden = true; input.setAttribute('aria-expanded', 'false'); }
+      } else if (event.key === 'Enter' && input.getAttribute('aria-expanded') === 'true') {
+        event.preventDefault();
+        add(activeSuggestion >= 0 ? rows[activeSuggestion] : undefined);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeStockOptions(input, document.querySelector('#comparisonSuggestions'));
+        activeSuggestion = -1;
+      }
     });
     document.querySelector('#comparisonAdd')?.addEventListener('click', () => add());
     document.querySelectorAll('[data-remove-comparison]').forEach(button => button.addEventListener('click', () => {

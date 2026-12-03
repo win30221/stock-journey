@@ -13,15 +13,15 @@ test('asset axes fit a narrow container even when the viewport is desktop sized'
   for (const width of [280, 360, 550, 1000]) {
     stage.clientWidth = width;
     const layout = fixture.run(`(() => {
-      const width = trendChartWidth();
-      return { width, ...trendChartMetrics(width), indexes:trendAxisLabelIndexes(axisPoints) };
+      const width = overviewTrend.trendChartWidth();
+      return { width, ...overviewTrend.trendChartMetrics(width), indexes:overviewTrend.trendAxisLabelIndexes(axisPoints) };
     })()`);
     assert.equal(layout.width, width);
     assert.ok(layout.left >= 80, 'reserve space for monetary labels without scaling it down');
     assert.equal(layout.indexes[0], 0);
     assert.equal(layout.indexes.at(-1), points.length - 1);
     const bounds = layout.indexes.map((index, position) => {
-      const text = fixture.run(`trendAxisDateLabel(axisPoints[${index}].date, axisPoints)`);
+      const text = fixture.run(`overviewTrend.trendAxisDateLabel(axisPoints[${index}].date, axisPoints)`);
       const labelWidth = [...text].reduce((sum, char) => sum + (/[^\x00-\x7F]/.test(char) ? 14 : 8), 0);
       const x = layout.left + index / (points.length - 1) * (width - layout.left - layout.right);
       const left = position === 0 ? x : position === layout.indexes.length - 1 ? x - labelWidth : x - labelWidth / 2;

@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 function appFunction(name) {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', name === 'trendMonthlyDataTable' ? 'js/components/asset-trend-chart.js' : 'app.js'), 'utf8');
+  const source = fs.readFileSync(path.resolve(__dirname, '../frontend', name === 'trendMonthlyDataTable' ? 'js/components/asset-trend-chart.js' : 'js/app/dashboard.js'), 'utf8');
   const result = source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))?.[0];
   assert.ok(result, `${name} should exist`);
   return result;
@@ -139,7 +139,7 @@ test('budget validation summary focuses the invalid field without changing the p
 });
 
 test('JSON backup import keeps its native file control keyboard reachable with a visible focus surface', () => {
-  const styles=fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'),'utf8'), source=fs.readFileSync(path.resolve(__dirname, '../frontend', 'app.js'),'utf8');
+  const styles=fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'),'utf8'), source=fs.readFileSync(path.resolve(__dirname, '../frontend', 'js/app/dashboard.js'),'utf8');
   const inputRules=[...styles.matchAll(/\.file-label input\s*\{([^}]+)\}/g)].map(match=>match[1]).join(' ');
   assert.match(source,/<input id="restore" type="file"[^>]+aria-label="匯入 JSON 備份"/);
   assert.doesNotMatch(inputRules,/display:\s*none|visibility:\s*hidden/);

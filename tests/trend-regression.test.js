@@ -18,8 +18,8 @@ for (const frequency of ['day', 'month']) {
       marketCaches=[{...marketCaches[0],prices:[...marketCaches[0].prices,{date:'2026-09-04',close:120}]}];
       refreshMarketView();
     `);
-    assert.equal(f.run('trendSelection().points.at(-1).market'), 1200);
-    assert.equal(f.run('trendSelection().end'), f.run('trendSeries().length-1'));
+    assert.equal(f.run('overviewTrend.trendSelection().points.at(-1).market'), 1200);
+    assert.equal(f.run('overviewTrend.trendSelection().end'), f.run('overviewTrend.trendSeries().length-1'));
     assert.notEqual(f.nodes.get('#root').innerHTML, before);
     assert.match(f.nodes.get('#root').innerHTML, frequency === 'day' ? /2026\/09\/04/ : /2026 年 09 月/);
   });
@@ -30,11 +30,11 @@ test('preset ranges roll forward with new data while custom ranges stay selected
   f.run("trendState={frequency:'day',range:'1m',start:null,end:null};");
   const old = [{date:'2026-07-03'}, {date:'2026-08-03'}, {date:'2026-08-31'}];
   f.context.rows = old;
-  f.run('trendSelection(rows)');
+  f.run('overviewTrend.trendSelection(rows)');
   f.context.rows = [...old, {date:'2026-09-04'}];
-  assert.deepEqual(Array.from(f.run('trendSelection(rows).points'), row => row.date), ['2026-08-31','2026-09-04']);
+  assert.deepEqual(Array.from(f.run('overviewTrend.trendSelection(rows).points'), row => row.date), ['2026-08-31','2026-09-04']);
   f.run("trendState.range='custom';trendState.start=0;trendState.end=1;");
-  assert.deepEqual(Array.from(f.run('trendSelection(rows).points'), row => row.date), ['2026-07-03','2026-08-03']);
+  assert.deepEqual(Array.from(f.run('overviewTrend.trendSelection(rows).points'), row => row.date), ['2026-07-03','2026-08-03']);
 });
 
 test('overview sync refreshes the chart while preserving birth-month draft and focus', t => {
@@ -74,10 +74,10 @@ test('trend history keeps transactions and payouts within the as-of date and agg
 test('repeated chart lookups reuse history and invalidate after transactions, prices or settings change',t=>{
   const f=createAppFixture(t);
   f.run(`transactions=[{id:'t',date:'2026-01-02',symbol:'0050',quantity:10,price:100,fee:0,acquisitionType:'MANUAL_BUY'}];marketCaches=[{symbol:'0050',prices:[{date:'2026-01-02',close:100}],dividends:[]}];let calculations=0;const originalTrendHistory=calculateTrendHistory;calculateTrendHistory=inputs=>{calculations++;return originalTrendHistory(inputs);};`);
-  for(let i=0;i<50;i++)f.run('trendDailySeries();trendSeries();trendSelection();');
+  for(let i=0;i<50;i++)f.run('overviewTrend.trendDailySeries();overviewTrend.trendSeries();overviewTrend.trendSelection();');
   assert.equal(f.run('calculations'),1);
-  f.run("marketCaches=[{...marketCaches[0],prices:[{date:'2026-01-02',close:120}]}];trendDailySeries();");
-  assert.equal(f.run('calculations'),2);assert.equal(f.run('trendDailySeries().at(-1).market'),1200);
-  f.run("settingsStore.replace({...settings,dividendDateBasis:'EX_DIVIDEND_DATE'});trendDailySeries();");assert.equal(f.run('calculations'),3);
-  f.run('transactions=[...transactions,{...transactions[0],id:"t2",quantity:1}];trendDailySeries();');assert.equal(f.run('calculations'),4);
+  f.run("marketCaches=[{...marketCaches[0],prices:[{date:'2026-01-02',close:120}]}];overviewTrend.trendDailySeries();");
+  assert.equal(f.run('calculations'),2);assert.equal(f.run('overviewTrend.trendDailySeries().at(-1).market'),1200);
+  f.run("settingsStore.replace({...settings,dividendDateBasis:'EX_DIVIDEND_DATE'});overviewTrend.trendDailySeries();");assert.equal(f.run('calculations'),3);
+  f.run('transactions=[...transactions,{...transactions[0],id:"t2",quantity:1}];overviewTrend.trendDailySeries();');assert.equal(f.run('calculations'),4);
 });

@@ -12,7 +12,8 @@ export const today = () => taipeiClock().date;
 export function shiftDate(date, days) { const value=new Date(`${date}T00:00:00Z`);value.setUTCDate(value.getUTCDate()+days);return value.toISOString().slice(0,10); }
 export function isWeekday(date) { const day=new Date(`${date}T00:00:00Z`).getUTCDay();return day!==0&&day!==6; }
 export function previousWeekday(date) { let value=shiftDate(date,-1);while(!isWeekday(value))value=shiftDate(value,-1);return value; }
-export function marketTargetDate(now = new Date(), tradingDates = []) {
+export { resolveMarketTargetDate as marketTargetDate };
+function resolveMarketTargetDate(now = new Date(), tradingDates = []) {
   const clock=taipeiClock(now), afterReady=clock.hour*60+clock.minute>=MARKET_DATA_READY_MINUTES;
   const candidate=isWeekday(clock.date)&&afterReady?clock.date:shiftDate(clock.date,-1);
   const calendarTarget=(tradingDates||[]).filter(date=>date<=candidate).sort().at(-1);

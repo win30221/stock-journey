@@ -8,7 +8,7 @@
 
 原網址最新部署已確認首頁及 `/api/config` 回傳 200，HTML 為 cloud 模式並包含最新帳號 UI；未登入的 `/api/session`、`/api/data` 回傳 401。使用者已確認原網址 Google 登入正常。本輪 Work 設定停用了本機瀏覽器操作，因此登入成功為使用者回報；工具另驗證了正式部署、API 狀態、分支限制與資料庫綁定。先前已在連線版舊網域驗證 Google 登入、重新載入維持 session 與 D1 的預設計畫／設定寫入。250 項自動測試通過；帳號選單的桌面、390px 手機、Escape／Tab 與本機草稿登出流程也已驗收。新 origin 登入已由使用者確認；正式環境的多帳號／跨裝置及完整交易操作仍需另做驗收。
 
-切換網址不會移動或刪除瀏覽器舊資料；原站本機資料仍可由登入頁或設定頁「從舊版搬移資料」下載，登入後再匯入。兩個 origin 的 session Cookie 不共用，回到原網址需重新 Google 登入，但 D1 帳號資料是同一份。
+切換網址不會移動或刪除瀏覽器舊資料；原站本機資料可由登入頁「從舊版搬移資料」下載，登入後到設定頁匯入 JSON 備份。兩個 origin 的 session Cookie 不共用，回到原網址需重新 Google 登入，但 D1 帳號資料是同一份。
 
 Google Auth Platform 保留「測試」發布狀態。本版只使用 `openid`、`email`、`profile`，依 [Google 官方基本身分範圍例外規則](https://developers.google.com/identity/protocols/oauth2/production-readiness/overview)，基本登入不需要測試使用者名單；增加 Gmail／Drive 權限前須重新檢查發布與驗證要求。
 

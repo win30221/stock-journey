@@ -206,7 +206,7 @@ test('replacement waits for an old load migration write before removing its budg
   releaseMigration();
   await Promise.all([oldLoad,replacement]);
   assert.deepEqual(events,['migration-write','replacement']);
-  assert.deepEqual(JSON.parse(f.storage.get('srd-file-fallback:budgetItems')),[]);
+  assert.equal((await f.run('budgetItemRepository.list()')).length,0);
   assert.equal(f.run('budgetItems.length'),0);
   assert.equal(f.run('dataMaintenance'),false);
 });

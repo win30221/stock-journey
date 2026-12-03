@@ -8,13 +8,19 @@ export function calculateAnnualBudget(item) {
   return amount * (factors[item.frequency] ?? 12);
 }
 
-export function calculateBudgetSummary(plan, items) {
-  const active = items.filter(item => item.isActive !== false);
-  const needsAnnual = active.filter(item => item.bucket === 'NEED').reduce((total, item) => total + calculateAnnualBudget(item), 0);
-  const wantsAnnual = active.filter(item => item.bucket === 'WANT').reduce((total, item) => total + calculateAnnualBudget(item), 0);
+function summariseBudget(plan, active, annualFor) {
+  let needsAnnual = 0, wantsAnnual = 0;
+  for (const item of active) {
+    if (item.bucket === 'NEED') needsAnnual += annualFor(item);
+    if (item.bucket === 'WANT') wantsAnnual += annualFor(item);
+  }
   const selectedAnnual = plan?.selectedTarget === 'NEEDS_ONLY' ? needsAnnual : needsAnnual + wantsAnnual;
   const bufferAnnual = selectedAnnual * Number(plan?.bufferRateBps || 0) / 10000;
-  return { plan, active, needsAnnual, wantsAnnual, selectedAnnual, bufferAnnual, targetAnnual:selectedAnnual + bufferAnnual, targetMonthly:(selectedAnnual + bufferAnnual) / 12 };
+  const targetAnnual = selectedAnnual + bufferAnnual;
+  return { plan, active, needsAnnual, wantsAnnual, selectedAnnual, bufferAnnual, targetAnnual, targetMonthly:targetAnnual / 12 };
+}
+export function calculateBudgetSummary(plan, items) {
+  return summariseBudget(plan, items.filter(item => item.isActive !== false), calculateAnnualBudget);
 }
 
 const YEAR_MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -47,11 +53,7 @@ export function calculateBudgetSummaryAt(plan, items, { inflationRate = 0, asOfM
     const inflationFactor = item.adjustForInflation === false ? 1 : (1 + rate) ** elapsedYears;
     return { ...item, adjustedAnnual:calculateAnnualBudget(item) * inflationFactor, amountBaseMonth:baseMonth };
   });
-  const needsAnnual = active.filter(item => item.bucket === 'NEED').reduce((total, item) => total + item.adjustedAnnual, 0);
-  const wantsAnnual = active.filter(item => item.bucket === 'WANT').reduce((total, item) => total + item.adjustedAnnual, 0);
-  const selectedAnnual = plan?.selectedTarget === 'NEEDS_ONLY' ? needsAnnual : needsAnnual + wantsAnnual;
-  const bufferAnnual = selectedAnnual * Number(plan?.bufferRateBps || 0) / 10000;
-  return { plan, active, needsAnnual, wantsAnnual, selectedAnnual, bufferAnnual, targetAnnual:selectedAnnual + bufferAnnual, targetMonthly:(selectedAnnual + bufferAnnual) / 12, asOfMonth };
+  return { ...summariseBudget(plan, active, item => item.adjustedAnnual), asOfMonth };
 }
 
 export function futureValue({ principal = 0, monthlyContribution = 0, annualReturnRate = 0, years = 0 }) {
@@ -91,23 +93,52 @@ export function calculateRetirementProjection(input) {
   const priceGrowthRate = annualReturnRate - dividendYield;
   const hasItemizedBudget = Array.isArray(input.budgetItems) && input.budgetItems.length > 0;
   const fallbackExpenseBaseMonth = isYearMonth(input.expenseBaseMonth) ? input.expenseBaseMonth : currentMonth;
-  const expenseAtMonth = month => hasItemizedBudget
+  const calculateExpense = month => hasItemizedBudget
     ? calculateBudgetSummaryAt(input.budgetPlan, input.budgetItems, { inflationRate, asOfMonth:month, fallbackBaseMonth:fallbackExpenseBaseMonth }).targetMonthly
     : Math.max(0, Number(input.currentMonthlyExpense) || 0) * (1 + inflationRate) ** (Math.max(0, monthsBetweenYearMonths(fallbackExpenseBaseMonth, month)) / 12);
+  const expenses = new Map();
+  function expenseAtMonth(month) {
+    if (!expenses.has(month)) expenses.set(month, calculateExpense(month));
+    return expenses.get(month);
+  }
   const currentMonthlyExpense = expenseAtMonth(currentMonth);
   const monthAtAge = age => age === currentAge ? currentMonth : addYearsToYearMonth(birthMonth, age);
   const targetFor = (expense, monthlyIncome=otherMonthlyIncome) => {
     const coverageRate=dividendYield + withdrawalRate, annualGap=Math.max(0, expense - monthlyIncome) * 12;
     return annualGap === 0 ? 0 : coverageRate > 0 ? annualGap / coverageRate : null;
   };
-  const simulateCandidate = candidateAge => {
-    const candidateMonth=monthAtAge(candidateAge),years=Math.max(0,monthsBetweenYearMonths(currentMonth,candidateMonth))/12,expense=expenseAtMonth(candidateMonth),target=targetFor(expense),assets=futureValue({principal:currentAssets,monthlyContribution,annualReturnRate,years});
-    let balance=assets,depletedAge=null;
-    for(let age=candidateAge+1;age<=lifeExpectancy;age+=1){const withdrawalMonth=monthAtAge(age-1),annualExpense=expenseAtMonth(withdrawalMonth)*12,dividendIncome=balance*dividendYield,requiredSale=Math.max(0,annualExpense-otherMonthlyIncome*12-dividendIncome),allowedSale=balance*withdrawalRate,saleWithdrawal=Math.min(requiredSale,allowedSale),shortfall=Math.max(0,requiredSale-saleWithdrawal);balance=Math.max(0,balance*(1+priceGrowthRate)-saleWithdrawal);if(depletedAge==null&&(balance<=0||shortfall>0))depletedAge=age;}
-    return { candidateMonth, years, expense, target, assets, balance, depletedAge, feasible:(target==null?Math.max(0,expense-otherMonthlyIncome)===0:assets>=target)&&depletedAge==null };
-  };
+  function drawdown(age, openingAssets) {
+    const periodStart = monthAtAge(age - 1);
+    const month = monthAtAge(age);
+    const periodMonths = monthsBetweenYearMonths(periodStart, month);
+    const fraction = periodMonths / 12;
+    const monthlyExpense = expenseAtMonth(periodStart);
+    const investmentReturn = openingAssets * priceGrowthRate * fraction;
+    const annualDividend = openingAssets * dividendYield * fraction;
+    const annualWithdrawal = Math.max(0, (monthlyExpense - otherMonthlyIncome) * periodMonths - annualDividend);
+    const allowedWithdrawal = openingAssets * withdrawalRate * fraction;
+    const fundedWithdrawal = Math.min(annualWithdrawal, allowedWithdrawal, Math.max(0, openingAssets + investmentReturn));
+    const assets = Math.max(0, openingAssets + investmentReturn - fundedWithdrawal);
+    return { age, month, year:Number(month.slice(0, 4)), phase:'retirement', periodStart, periodMonths, assets,
+      openingAssets, investmentReturn, monthlyExpense, annualDividend, annualContribution:0, annualWithdrawal,
+      allowedWithdrawal, fundedWithdrawal, shortfall:annualWithdrawal - fundedWithdrawal,
+      actualWithdrawalRate:openingAssets > 0 ? fundedWithdrawal / openingAssets : 0, targetAssets:null };
+  }
+  function canRetire(candidateAge) {
+    const month = monthAtAge(candidateAge);
+    const years = monthsBetweenYearMonths(currentMonth, month) / 12;
+    let balance = futureValue({ principal:currentAssets, monthlyContribution, annualReturnRate, years });
+    const required = targetFor(expenseAtMonth(month));
+    if (required == null || balance < required) return false;
+    for (let age = candidateAge + 1; age <= lifeExpectancy; age++) {
+      const period = drawdown(age, balance);
+      if (period.shortfall > 0) return false;
+      balance = period.assets;
+    }
+    return true;
+  }
   let retirementAge = automaticRetirementAge ? null : requestedTargetAge;
-  if (automaticRetirementAge) for (let age=currentAge;age<lifeExpectancy;age+=1) { if (simulateCandidate(age).feasible) { retirementAge=age;break; } }
+  if (automaticRetirementAge) for (let age=currentAge;age<lifeExpectancy;age+=1) { if (canRetire(age)) { retirementAge=age;break; } }
   const targetAge = retirementAge ?? lifeExpectancy;
   const retirementMonth = monthAtAge(targetAge);
   const lifeExpectancyMonth = addYearsToYearMonth(birthMonth, lifeExpectancy);
@@ -125,20 +156,22 @@ export function calculateRetirementProjection(input) {
     const expense = expenseAtMonth(pointMonth);
     const required = targetFor(expense);
     const accumulationAssets = futureValue({ principal:currentAssets, monthlyContribution, annualReturnRate, years });
-    if (!automaticRetirementAge && achievedAge == null && accumulationAssets >= required) achievedAge = age;
-    if (age <= targetAge) series.push({ age, year:Number(pointMonth.slice(0,4)), month:pointMonth, phase:retirementAge!=null&&age===targetAge?'retirement-start':'accumulation', assets:accumulationAssets, openingAssets:null, investmentReturn:null, annualContribution:age===currentAge?0:monthlyContribution*12, monthlyExpense:expense, annualWithdrawal:0, fundedWithdrawal:0, shortfall:0, actualWithdrawalRate:0, targetAssets:required });
+    if (!automaticRetirementAge && achievedAge == null && required != null && accumulationAssets >= required) achievedAge = age;
+    const periodStart = age === currentAge ? currentMonth : monthAtAge(age - 1);
+    const periodMonths = monthsBetweenYearMonths(periodStart, pointMonth);
+    if (age <= targetAge) series.push({ age, periodStart, periodMonths, year:Number(pointMonth.slice(0,4)), month:pointMonth, phase:retirementAge!=null&&age===targetAge?'retirement-start':'accumulation', assets:accumulationAssets, openingAssets:null, investmentReturn:null, annualContribution:monthlyContribution * periodMonths, monthlyExpense:expense, annualWithdrawal:0, fundedWithdrawal:0, shortfall:0, actualWithdrawalRate:0, targetAssets:required });
   }
   let balance = projectedAssets, depletedAge = null;
   for (let age = targetAge + 1; retirementAge != null && age <= lifeExpectancy; age += 1) {
-    const pointMonth=addYearsToYearMonth(birthMonth,age),withdrawalMonth=addYearsToYearMonth(birthMonth,age-1),openingAssets=balance,investmentReturn=openingAssets*priceGrowthRate,monthlyExpense=expenseAtMonth(withdrawalMonth),annualDividend=openingAssets*dividendYield,annualNeed=monthlyExpense*12,annualWithdrawal=Math.max(0,annualNeed-otherMonthlyIncome*12-annualDividend),allowedWithdrawal=openingAssets*withdrawalRate,fundedWithdrawal=Math.min(annualWithdrawal,allowedWithdrawal),shortfall=Math.max(0,annualWithdrawal-fundedWithdrawal);
-    balance=Math.max(0,openingAssets+investmentReturn-fundedWithdrawal);
-    if (depletedAge==null && (balance<=0 || shortfall>0)) depletedAge=age;
-    series.push({ age, year:Number(pointMonth.slice(0,4)), month:pointMonth, phase:'retirement', assets:balance, openingAssets, investmentReturn, annualContribution:0, monthlyExpense, annualDividend, annualWithdrawal, allowedWithdrawal, fundedWithdrawal, shortfall, actualWithdrawalRate:openingAssets>0?fundedWithdrawal/openingAssets:0, targetAssets:null });
+    const period = drawdown(age, balance);
+    if (depletedAge == null && period.shortfall > 0) depletedAge = age;
+    balance = period.assets;
+    series.push(period);
   }
   return {
     birthMonth, currentMonth, retirementMonth:retirementAge==null?null:retirementMonth, lifeExpectancyMonth, currentAge, targetAge:retirementAge, lifeExpectancy, yearsToTarget, currentAssets, currentMonthlyExpense, otherMonthlyIncome,
     monthlyContribution, annualReturnRate, inflationRate, withdrawalRate, dividendYield, priceGrowthRate, expenseAtTarget,
     incomeAtTarget, targetAssets, projectedAssets, requiredMonthlyContribution, achievedAge,
-    onTime:retirementAge!=null&&projectedAssets >= targetAssets, depletedAge, assetsAtLifeExpectancy:retirementAge==null?null:balance, lastsThroughLife:retirementAge!=null&&depletedAge==null, series,
+    onTime:retirementAge!=null&&targetAssets!=null&&projectedAssets >= targetAssets, depletedAge, assetsAtLifeExpectancy:retirementAge==null?null:balance, lastsThroughLife:retirementAge!=null&&depletedAge==null, series,
   };
 }

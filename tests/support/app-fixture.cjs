@@ -1,5 +1,5 @@
 const vm = require('node:vm');
-const { buildBundle } = require('../../scripts/build-static.cjs');
+const { dashboardFixtureSource } = require('./dashboard-fixture.cjs');
 
 function createAppFixture(t, { now = '2026-09-07T04:00:00Z' } = {}) {
   const nodes = new Map(), collections = new Map(), storage = new Map(), timers = new Set();
@@ -38,7 +38,7 @@ function createAppFixture(t, { now = '2026-09-07T04:00:00Z' } = {}) {
     clearTimeout:timer=>{clearTimeout(timer);timers.delete(timer);},
     FormData:class {constructor(form){this.fields=form.fields;}get(name){return this.fields[name]??null;}},
   });
-  vm.runInContext(buildBundle().replace(/\nload\(\);\s*$/,''),context);
+  vm.runInContext(dashboardFixtureSource(),context);
   t.after(()=>{for(const timer of timers)clearTimeout(timer);});
   return {context,run:code=>vm.runInContext(code,context),nodes,collections,storage,element,doc};
 }
