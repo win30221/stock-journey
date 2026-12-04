@@ -278,3 +278,53 @@ test('budget storage failures preserve the input and a revision conflict opens t
   assert.equal(await page.locator('#budgetAmount').inputValue(), '13000');
   assert.deepEqual(attempts.map(write => write.data.budgetItems[0].occurrenceAmount), [12000,13000]);
 });
+
+test('a failed account backup can be downloaded on retry and clearing requires a fresh confirmation', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = { settings:[createDefaultSettings()], transactions:[], budgetItems:[],
+    budgetPlans:[{id:'default', selectedTarget:'NEEDS_ONLY', bufferRateBps:0}] };
+  let failRead = false;
+  let writes = 0;
+  let clearRequests = 0;
+  let snapshot = data;
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'backup-test',name:'測試帳號'}}}));
+  await page.route('**/api/data', route => {
+    const put = route.request().method() === 'PUT';
+    const next = put ? route.request().postDataJSON().data : null;
+    if (put) {
+      writes++;
+      if (!next.settings.length && !next.budgetPlans.length) clearRequests++;
+    }
+    if ((put && writes === 1) || (!put && failRead)) return route.fulfill({status:503,json:{error:'暫時無法連線'}});
+    if (put) snapshot = next;
+    return route.fulfill({json:{revision:1+writes,data:snapshot}});
+  });
+  await page.goto(origin+'/dist/#settings');
+  const backup = page.locator('#backup');
+  await backup.waitFor();
+  failRead = true;
+  await backup.click();
+  const alert = page.locator('#operationError');
+  await alert.getByText(/無法匯出備份/).waitFor();
+  failRead = false;
+  const download = page.waitForEvent('download');
+  await alert.getByRole('button', {name:'重試匯出'}).click();
+  const payload = JSON.parse(await fs.readFile(await (await download).path(), 'utf8'));
+  assert.equal(payload.budgetPlans[0].id, 'default');
+  assert.equal(await alert.count(), 0);
+
+  await page.locator('#clearAll').click();
+  const accept = page.locator('[data-confirm-accept]');
+  await accept.click();
+  const retry = alert.getByRole('button', {name:'重試清除'});
+  await retry.click();
+  await page.locator('[data-confirm-cancel]').click();
+  assert.equal(writes, 1);
+  await retry.click();
+  await accept.waitFor();
+  assert.equal(writes, 1);
+  await accept.click();
+  await page.getByText('帳號個人資料已清除', {exact:true}).waitFor();
+  assert.equal(clearRequests, 2);
+});
