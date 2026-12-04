@@ -3580,7 +3580,7 @@
     await settingsStore.save(patch);
     document.querySelector("#operationError")?.remove();
   }
-  function reportOperationError(error, label = "無法儲存變更", retry) {
+  function reportOperationError(error, label = "無法儲存變更", retry, retryLabel = "重試儲存") {
     console.error(label, error);
     const message = `${label}：${error.message || "本機儲存暫時無法使用"}。請保留目前輸入並重試。`;
     const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
@@ -3593,6 +3593,7 @@
       notice.setAttribute("role", "alert");
     }
     if (notice.parentNode !== container) container.prepend(notice);
+    delete notice.dataset.operation;
     notice.textContent = message;
     if (cloudUser && [401, 409].includes(error.status)) {
       updateAccountSaveState({ state: "error", error });
@@ -3610,7 +3611,7 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "secondary";
-      button.textContent = "重試儲存";
+      button.textContent = retryLabel;
       button.addEventListener("click", async () => {
         button.disabled = true;
         try {
@@ -3622,8 +3623,9 @@
       notice.append(button);
     }
     if (dialog) notice.scrollIntoView?.({ block: "nearest" });
+    return notice;
   }
-  function uiAction(action, label) {
+  function uiAction(action, label, retryLabel) {
     return async (...args) => {
       if (dataMaintenance) {
         args[0]?.preventDefault?.();
@@ -3644,7 +3646,8 @@
           else if (eventType === "change") control.dispatchEvent(new Event("change", { bubbles: true }));
           else control.click();
         });
-        reportOperationError(error, label, retry);
+        const notice = reportOperationError(error, label, retry, retryLabel);
+        if (control?.id && notice) notice.dataset.operation = control.id;
       } finally {
         if (button?.isConnected) button.disabled = false;
       }
@@ -5445,35 +5448,60 @@ date,acquisition_type,symbol,quantity,price,fee
       if (control.type === "number") control.addEventListener("input", () => scheduleSettingsSave());
     });
     addNumberSteppers();
-    document.querySelector("#backup")?.addEventListener("click", backup);
+    document.querySelector("#backup")?.addEventListener("click", uiAction(backup, "無法匯出備份", "重試匯出"));
     document.querySelector("#restore")?.addEventListener("change", (e) => restore(e.target.files[0]));
-    document.querySelector("#clearMarket")?.addEventListener("click", uiAction(async () => {
-      if (await confirmDestructive({ title: "清除市場快取？", description: "價格與配息快取會被移除，且不會立刻自動重抓。", details: ["交易紀錄與退休規劃不會受到影響。", "可稍後手動同步，否則等下一個 17:30 排程更新。"], confirmLabel: "清除快取" })) {
-        await replaceDataSafely(async () => {
-          const pausedUntil = nextMarketBoundary().toISOString();
-          await marketCacheRepository.clear();
-          marketCaches = [];
-          await saveMarketSyncState({ lastSuccessfulMarketSyncDate: null, lastMarketSyncAttemptDate: null, marketAutoSyncPausedUntil: pausedUntil });
-          await load();
-          toast("市場快取已清除；自動重建暫停至下次排程");
-        }, { discardSettings: false });
+    bindClearButton("clearMarket", {
+      title: "清除市場快取？",
+      description: "價格與配息快取會被移除，且不會立刻自動重抓。",
+      details: ["交易紀錄與退休規劃不會受到影響。", "可稍後手動同步，否則等下一個 17:30 排程更新。"],
+      confirmLabel: "清除快取"
+    }, async () => {
+      const pausedUntil = nextMarketBoundary().toISOString();
+      await marketCacheRepository.clear();
+      marketCaches = [];
+      await saveMarketSyncState({ lastSuccessfulMarketSyncDate: null, lastMarketSyncAttemptDate: null, marketAutoSyncPausedUntil: pausedUntil });
+      await load();
+      toast("市場快取已清除；自動重建暫停至下次排程");
+    }, { discardSettings: false });
+    bindClearButton("clearAll", {
+      title: "清除全部個人資料？",
+      description: cloudUser ? "這會永久刪除目前登入帳號的投資與退休規劃資料，其他裝置也會受到影響。" : "這會永久刪除目前瀏覽器中的投資與退休規劃資料。",
+      details: ["包含交易、退休規劃、試算設定與市場快取。", "此操作無法復原，建議先匯出備份。"],
+      confirmLabel: "永久清除"
+    }, async () => {
+      const outcome = await replaceBrowserData({});
+      settingsStore.replace(createDefaultSettings());
+      budgetPlans = [];
+      budgetItems = [];
+      transactions = [];
+      marketCaches = [];
+      clearUndoHistory();
+      await load();
+      showReplacementOutcome(outcome, cloudUser ? "帳號個人資料已清除" : "本機個人資料已清除");
+    });
+  }
+  function bindClearButton(id, confirmation, action, options) {
+    const button = document.querySelector("#" + id);
+    if (!button) return;
+    async function run(expectedRevision) {
+      if (!button.isConnected || button.disabled || dataMaintenance || expectedRevision !== dataRevision) return;
+      button.disabled = true;
+      let revision = expectedRevision;
+      try {
+        if (!await confirmDestructive(confirmation)) return;
+        if (!button.isConnected || dataMaintenance || revision !== dataRevision) return;
+        const operation = replaceDataSafely(action, options);
+        revision = dataRevision;
+        await operation;
+      } catch (error) {
+        if (button.isConnected && revision === dataRevision) {
+          reportOperationError(error, "無法" + confirmation.title.replace("？", ""), () => run(revision), "重試清除");
+        }
+      } finally {
+        button.disabled = false;
       }
-    }));
-    document.querySelector("#clearAll")?.addEventListener("click", uiAction(async () => {
-      if (await confirmDestructive({ title: "清除全部個人資料？", description: cloudUser ? "這會永久刪除目前登入帳號的投資與退休規劃資料，其他裝置也會受到影響。" : "這會永久刪除目前瀏覽器中的投資與退休規劃資料。", details: ["包含交易、退休規劃、試算設定與市場快取。", "此操作無法復原，建議先匯出備份。"], confirmLabel: "永久清除" })) {
-        await replaceDataSafely(async () => {
-          const outcome = await replaceBrowserData({});
-          settingsStore.replace(createDefaultSettings());
-          budgetPlans = [];
-          budgetItems = [];
-          transactions = [];
-          marketCaches = [];
-          clearUndoHistory();
-          await load();
-          showReplacementOutcome(outcome, cloudUser ? "帳號個人資料已清除" : "本機個人資料已清除");
-        });
-      }
-    }));
+    }
+    button.addEventListener("click", () => run(dataRevision));
   }
   function filePicker(accept, callback) {
     const revision = dataRevision;
@@ -5625,6 +5653,8 @@ date,acquisition_type,symbol,quantity,price,fee
     const data = await readPersonalBackup();
     if (dataMaintenance || generation !== personalCommands.generation) return;
     downloadBackup(data, "stock-portfolio-backup");
+    const notice = document.querySelector("#operationError");
+    if (notice?.dataset.operation === "backup") notice.remove();
     toast("備份檔已下載");
   }
   function showReplacementOutcome(outcome, message) {
