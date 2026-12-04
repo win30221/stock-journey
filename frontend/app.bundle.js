@@ -4391,7 +4391,7 @@
     const gap = avg == null ? null : target - avg;
     const goalReached = coverage != null && coverage >= 100;
     const syncSummary = marketSyncSummary(), priceCount = m.holdings.filter((item) => item.last).length, allPrices = Boolean(m.holdings.length) && priceCount === m.holdings.length;
-    const currentYear = String((/* @__PURE__ */ new Date()).getFullYear());
+    const currentYear = String(taipeiClock().year);
     const yearRows = m.div.rows.filter((row) => row.basis.startsWith(currentYear));
     const paidThisYear = yearRows.filter((row) => !isUpcomingDividend(row)).reduce((sum, row) => sum + row.amount, 0);
     const upcomingThisYear = yearRows.filter(isUpcomingDividend).reduce((sum, row) => sum + row.amount, 0);
@@ -4738,7 +4738,8 @@ date,acquisition_type,symbol,quantity,price,fee
     const d = dividendSummary();
     if (!d.rows.length) return `<section class="empty compact"><div class="empty-icon" aria-hidden="true"></div><p class="eyebrow">配息資料</p><h2>尚未有可用配息資料</h2><p>按「同步市場資料」後，系統會依除息日前的持股推估每筆現金股利。</p><button class="primary" id="divSync">同步市場資料</button></section>`;
     const years = [...new Set(d.rows.map((row) => row.basis.slice(0, 4)))].sort().reverse();
-    const currentYear = String((/* @__PURE__ */ new Date()).getFullYear());
+    const period = taipeiClock();
+    const currentYear = String(period.year);
     const selectedYear = years.includes(String(dividendYear)) ? String(dividendYear) : years.includes(currentYear) ? currentYear : years[0];
     const monthLabels = ["1 月", "2 月", "3 月", "4 月", "5 月", "6 月", "7 月", "8 月", "9 月", "10 月", "11 月", "12 月"];
     const annualRows = d.rows.filter((row) => row.basis.startsWith(selectedYear));
@@ -4748,7 +4749,7 @@ date,acquisition_type,symbol,quantity,price,fee
     const max = Math.max(...cellValues, 1);
     const total = monthlyValues.reduce((sum, value) => sum + value, 0);
     const upcomingTotal = annualRows.filter(isUpcomingDividend).reduce((sum, row) => sum + row.amount, 0);
-    const monthCount = selectedYear === currentYear ? (/* @__PURE__ */ new Date()).getMonth() + 1 : 12;
+    const monthCount = selectedYear === currentYear ? period.month : 12;
     const paidTotal = Array.from({ length: monthCount }, (_, i) => d.paidMonthly[`${selectedYear}-${String(i + 1).padStart(2, "0")}`] || 0).reduce((sum, value) => sum + value, 0);
     const average = selectedYear === currentYear ? paidTotal / monthCount : total / monthCount;
     const headers = monthLabels.map((label) => `<span>${label}</span>`).join("");
@@ -5243,37 +5244,45 @@ date,acquisition_type,symbol,quantity,price,fee
     const form = document.querySelector("#overviewBirthMonthForm");
     if (!form) return;
     const input = form.elements.birthMonth, error = document.querySelector("#overviewBirthError"), status = document.querySelector("#overviewBirthSaveStatus");
-    let saving = false;
+    let edit = 0;
+    let pendingValue = null;
     const update = async () => {
-      if (dataMaintenance) return;
-      const birthMonth = String(input?.value || ""), currentAge = ageAtYearMonth(birthMonth, currentYearMonth());
-      input?.removeAttribute("aria-invalid");
+      if (dataMaintenance || !form.isConnected) return;
+      const birthMonth = input.value;
+      if (birthMonth === pendingValue) return;
+      const version = ++edit;
+      pendingValue = null;
+      const currentAge = ageAtYearMonth(birthMonth, currentYearMonth());
+      input.removeAttribute("aria-invalid");
       if (error) error.textContent = "";
-      if (!birthMonth) {
-        if (status) status.textContent = "輸入後會自動開始試算。";
+      if (!birthMonth || birthMonth.length < 7) {
+        if (status) status.textContent = birthMonth ? "格式為 YYYY-MM。" : "輸入後會自動開始試算。";
         return;
       }
-      if (birthMonth.length < 7) {
-        if (status) status.textContent = "格式為 YYYY-MM。";
-        return;
-      }
-      if (!isYearMonth(birthMonth) || !(Number.isFinite(currentAge) && currentAge >= 18 && currentAge <= 79)) {
-        input?.setAttribute("aria-invalid", "true");
+      if (!isYearMonth(birthMonth) || !(currentAge >= 18 && currentAge <= 79)) {
+        input.setAttribute("aria-invalid", "true");
         if (error) error.textContent = "出生年月需對應目前 18 到 79 歲。";
         if (status) status.textContent = "";
         return;
       }
-      if (saving) return;
-      saving = true;
+      pendingValue = birthMonth;
       if (status) status.textContent = "正在更新退休試算…";
+      const revision = dataRevision;
+      const isCurrent = () => version === edit && revision === dataRevision && form.isConnected;
       try {
-        await saveSettingsPatch({ retirementBirthMonth: birthMonth, retirementBirthMonthConfirmed: true, retirementCurrentAge: currentAge });
-        render();
+        await saveSettingsPatch({
+          retirementBirthMonth: birthMonth,
+          retirementBirthMonthConfirmed: true,
+          retirementCurrentAge: currentAge
+        });
+        if (isCurrent()) render();
       } catch (failure) {
-        if (status) status.textContent = "尚未儲存，請重試";
-        reportOperationError(failure, "出生年月尚未儲存", () => form.isConnected && update());
+        if (isCurrent()) {
+          if (status) status.textContent = "尚未儲存，請重試";
+          reportOperationError(failure, "出生年月尚未儲存", () => isCurrent() && update());
+        }
       } finally {
-        saving = false;
+        if (version === edit) pendingValue = null;
       }
     };
     form.addEventListener("input", () => void update());

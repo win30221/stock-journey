@@ -210,3 +210,51 @@ test('replacement waits for an old load migration write before removing its budg
   assert.equal(f.run('budgetItems.length'),0);
   assert.equal(f.run('dataMaintenance'),false);
 });
+
+test('overview birth month keeps the last edit while a previous save is pending', async t => {
+  const f = createAppFixture(t);
+  const form = f.element('overviewBirthMonthForm');
+  const input = f.element();
+  form.elements = {birthMonth:input};
+  f.run(`globalThis.writes=[];globalThis.renders=0;
+    const testStore = createSettingsStore({repository:{save:async value => {
+      writes.push(value.retirementBirthMonth);
+      if (writes.length === 1) await new Promise(resolve => { globalThis.release = resolve; });
+    }}});
+    saveSettingsPatch = patch => testStore.save(patch);
+    render = () => { renders++; };
+    bindOverviewBirthMonth();`);
+  input.value = '1986-01';
+  form.fire('input');
+  await new Promise(resolve => setImmediate(resolve));
+  input.value = '1986-02';
+  form.fire('input');
+  form.fire('submit');
+  f.run('release()');
+  await f.run('testStore.whenIdle()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(Array.from(f.run('writes')), ['1986-01','1986-02']);
+  assert.equal(f.run('testStore.getSnapshot().retirementBirthMonth'), '1986-02');
+  assert.equal(f.run('renders'), 1);
+});
+
+test('dividend cards use Taipei months and years when the device is still on the previous day', t => {
+  for (const [instant, paidDate, months, amount] of [
+    ['2026-03-31T16:30:00Z','2026-03-01',4,'300'],
+    ['2026-12-31T16:30:00Z','2027-01-01',1,'1,200'],
+  ]) {
+    const f = createAppFixture(t, {now:instant});
+    f.context.paidDate = paidDate;
+    const html = f.run(`
+      Date.prototype.getMonth = Date.prototype.getUTCMonth;
+      Date.prototype.getFullYear = Date.prototype.getUTCFullYear;
+      const paidMonth = paidDate.slice(0,7);
+      dividendSummary = () => ({
+        rows:[{symbol:'0050', basis:paidDate, amount:1200}],
+        monthly:{[paidMonth]:1200}, paidMonthly:{[paidMonth]:1200}
+      });
+      dividendsPage()`);
+    assert.ok(html.includes('今年 1 月至 '+months+' 月已發放股息的平均'));
+    assert.ok(html.includes('年平均月股息</p><strong>'+amount+' 元'));
+  }
+});
