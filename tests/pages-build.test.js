@@ -75,7 +75,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
     env:{ ...process.env, CF_PAGES_BRANCH:'test-pr', NODE_PATH:path.join(projectRoot, 'node_modules') },
   });
   assert.deepEqual(fs.readdirSync(localOutput).sort(), [
-    'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css', 'theme.css', 'theme.js',
+    'app.bundle.js', 'index.html', 'journey.svg', 'my-stock-transactions.csv', 'styles.css', 'theme.css', 'theme.js',
   ]);
   const local = fs.readFileSync(path.join(localOutput, 'index.html'), 'utf8');
   assert.match(local, /name="robots" content="noindex"/);
@@ -83,7 +83,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   for (const dir of [output, localOutput]) {
     const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
     assert.equal(html.includes('name="stock-journey-storage"'), dir === output);
-    for (const file of ['app.bundle.js', 'styles.css', 'theme.css', 'theme.js']) {
+    for (const file of ['app.bundle.js', 'styles.css', 'theme.css', 'theme.js', 'journey.svg']) {
       const version = require('node:crypto').createHash('sha256')
         .update(fs.readFileSync(path.join(dir, file))).digest('hex').slice(0, 16);
       assert.ok(html.includes(`"./${file}?v=${version}"`));

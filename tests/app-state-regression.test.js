@@ -258,3 +258,24 @@ test('dividend cards use Taipei months and years when the device is still on the
     assert.ok(html.includes('年平均月股息</p><strong>'+amount+' 元'));
   }
 });
+
+test('overview distinguishes missing holdings, pending data, zero income and an exceeded target', t => {
+  const {run} = createAppFixture(t);
+  const overview = () => run('blueDashboardOverview(metrics())');
+  assert.match(overview(), /新手設定進度/);
+  assert.doesNotMatch(overview(), /blue-goal-value/);
+  run(`budgetPlans=[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}];
+    budgetItems=[{id:'rent',planId:'default',name:'房租',bucket:'NEED',isActive:true,calculationMode:'RECURRING',
+      occurrenceAmount:10000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-09'}]`);
+  assert.match(overview(), /待加入持股/);
+  run(`transactions=[{id:'buy',date:'2026-01-02',symbol:'0050',quantity:10000,price:70,fee:0,acquisitionType:'MANUAL_BUY'}]`);
+  assert.match(overview(), /待補齊配息資料/);
+  assert.match(overview(), /overviewBirthMonthForm/);
+  run(`marketCaches=[{symbol:'0050',prices:[{date:'2026-02-02',close:72}],dividends:[],
+    dividendCoverageFrom:'2025-01-01',dividendCheckedThrough:'2026-09-07',splitCheckedThrough:'2026-09-07'}]`);
+  assert.match(overview(), /class="blue-goal-value">0%/);
+  run(`marketCaches=[{...marketCaches[0], dividends:[{cash:13.5,exDate:'2026-02-03',paymentDate:'2026-02-10'}]}]`);
+  assert.match(overview(), /class="blue-goal-value">150%/);
+  assert.match(overview(), /aria-valuenow="100.0"/);
+  assert.match(overview(), /每月多出 <b>5,000 元/);
+});

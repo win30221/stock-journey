@@ -45,6 +45,8 @@ flowchart TD
 
 在頁首先載入 `theme.js`，再載入 `theme.css` 與各頁樣式。`<sj-theme>` 提供主題選單，支援方向鍵移動、Enter 選取、Esc 關閉。`variant="menu"` 在手機側欄並排顯示三個選項，`variant="choices"` 用於設定頁。`data-theme-mode` 代表偏好，`data-theme` 是實際配色。切換時只更新根元素、瀏覽器標題列和選擇器，不重新繪製儀表板。只有手動指定 light 或 dark 時才寫入 localStorage 的 `stock-journey:theme`，切回跟隨系統便移除。此偏好獨立於帳號設定和備份。
 
+儀表板的 `dashboardSidebar()` 與 `header()` 共用 `PAGE_LABELS`。投資總覽使用公開首頁的 `journey.svg`，圖片路徑從 `#root` 的 `data-landscape` 取得。直接開啟本機 HTML 使用 `./public/journey.svg`，兩種 Pages 建置都發布帶版本參數的 `./journey.svg`。摘要和完整退休時間軸共用同一次試算結果。驗收時應涵蓋新手未填資料、配息待補齊、達標與未達標的情況。
+
 共用畫布、面板、按鈕、欄位、圖表顏色與間距定義在 `frontend/theme.css`。山景 SVG 透過父頁面的 `color-scheme` 切換日夜。一般面板優先用 `.panel` 與 `.panel-title`，頁首使用共用 `header()`。重要結果可以沿用退休生活預算的實色左側線與主數字，不另加漸層或發光。狀態與圖表的顏色保留原有語意。手機版社群入口在側欄選單，不搶占頁首。
 
 ## 已建立的核心介面

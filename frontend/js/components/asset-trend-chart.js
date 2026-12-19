@@ -196,13 +196,52 @@ function repaintTrend() {
 }
 function previewTrendNavigator(navigator,all) { const selected=trendSelection(all),denominator=Math.max(1,all.length-1),startPct=selected.start/denominator*100,endPct=selected.end/denominator*100,selection=navigator.querySelector('.navigator-selection'),startDate=trendDateLabel(all[selected.start].date),endDate=trendDateLabel(all[selected.end].date);if(selection){selection.style.left=`${startPct}%`;selection.style.right=`${100-endPct}%`;selection.classList.toggle('compact',endPct-startPct<4);}const startLabel=document.querySelector('[data-navigator-date="start"]'),endLabel=document.querySelector('[data-navigator-date="end"]'),rangeLabel=document.querySelector('[data-navigator-range-label]');if(startLabel)startLabel.textContent=startDate;if(endLabel)endLabel.textContent=endDate;if(rangeLabel)rangeLabel.textContent='自訂區間';[['start',selected.start,startDate],['end',selected.end,endDate]].forEach(([edge,index,date])=>{const handle=navigator.querySelector(`[data-navigator-handle="${edge}"]`);if(handle){handle.setAttribute('aria-valuenow',index);handle.setAttribute('aria-valuetext',date);handle.setAttribute('aria-label',`調整${edge==='start'?'開始':'結束'}日期，目前 ${date}`);handle.title=`${date}；可拖曳或使用方向鍵微調`;}}); }
 let trendPreviewFrame=null;
-function previewTrendChart() { if(trendPreviewFrame!=null)return;trendPreviewFrame=requestAnimationFrame(()=>{trendPreviewFrame=null;const template=document.createElement('template');template.innerHTML=renderChart();const currentStage=document.querySelector('#assetTrendChart'),nextStage=template.content.querySelector(selector('#assetTrendChart'));if(currentStage&&nextStage)currentStage.replaceWith(nextStage);}); }
+function previewTrendChart() { if(trendPreviewFrame!=null)return;trendPreviewFrame=requestAnimationFrame(()=>{trendPreviewFrame=null;const template=document.createElement('template');template.innerHTML=renderChart();const currentStage=document.querySelector('#assetTrendChart'),nextStage=template.content.querySelector(selector('#assetTrendChart'));if(currentStage&&nextStage){currentStage.replaceWith(nextStage);positionMilestoneLabels(nextStage);}}); }
+// The SVG scales with the panel but text keeps its pixel size. Separate labels after layout.
+function positionMilestoneLabels(stage) {
+  const labels = [...stage.querySelectorAll('.trend-milestone-label')];
+  if (!labels.length || !stage.clientWidth) return;
+  const width = stage.clientWidth;
+  const height = stage.clientHeight;
+  const axis = stage.querySelector('.chart-y-axis span')?.offsetLeft ?? 0;
+  const placed = [...stage.querySelectorAll('.trend-event-marker')].map(marker => {
+    const x = width * parseFloat(marker.style.left) / 100;
+    const y = height * parseFloat(marker.style.top) / 100;
+    return {left:x - 9, right:x + 9, top:y - 9, bottom:y + 9};
+  });
+  const boxes = labels.map(label => ({
+    label, w:label.offsetWidth, h:label.offsetHeight,
+    x:width * parseFloat(label.style.left) / 100,
+    y:height * parseFloat(label.style.top) / 100,
+  }));
+  for (const { label, w, h, x, y } of boxes) {
+    const left = Math.min(width - w, Math.max(axis, x - w / 2));
+    const above = y - h - 14;
+    const below = y + 14;
+    let top = Math.max(0, above);
+    for (let lane = 0; lane <= Math.ceil(height / (h + 5)); lane++) {
+      const shift = lane * (h + 5);
+      const free = [above - shift, below + shift].find(candidate =>
+        candidate >= 0 && candidate + h < height - 25 &&
+        placed.every(box => left >= box.right + 4 || left + w + 4 <= box.left ||
+          candidate >= box.bottom + 4 || candidate + h + 4 <= box.top));
+      if (free != null) {
+        top = free;
+        break;
+      }
+    }
+    placed.push({left, top, right:left + w, bottom:top + h});
+    label.style.transform = `translate(${left - x}px, ${top - y}px)`;
+  }
+}
+
 function bindTrendInteractions() {
   dispose();
   document.querySelectorAll('[data-trend-frequency]').forEach(button=>bindClick(button,()=>trendSetFrequency(button.dataset.trendFrequency)));
   document.querySelectorAll('[data-trend-range]').forEach(button=>bindClick(button,()=>trendSetRange(button.dataset.trendRange)));
   const stage=document.querySelector('#assetTrendChart');
   if(stage){
+    positionMilestoneLabels(stage);
     let pointerFrame=null,pointerX=null;
     listen(stage,'pointermove',event=>{if(event.target.closest?.('[data-trend-detail-date]'))return;pointerX=event.clientX;if(pointerFrame!==null)return;pointerFrame=requestAnimationFrame(()=>{pointerFrame=null;if(!stage.isConnected)return;const points=trendSelection().points,index=trendIndexAtStageClientX(stage,pointerX,points.length);if(Number(stage.dataset.focusIndex)!==index||!document.querySelector('#trendTooltip')?.classList.contains('show'))updateTrendFocus(index);});});
     listen(stage,'pointerdown',event=>{if(event.target.closest?.('[data-trend-marker]'))return;const points=trendSelection().points,index=trendIndexAtStageClientX(stage,event.clientX,points.length);updateTrendFocus(index);});

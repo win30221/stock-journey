@@ -418,7 +418,7 @@ function refreshMarketView() {
   if (transactionModalOpen || aiImportGuideOpen || budgetEditorOpen || page==='settings' || document.querySelector('#overviewBirthMonthForm')) {
     if (page === 'overview') repaintTrend();
     const status=document.querySelector('.market-as-of');
-    if(status && !['settings','retirement-calculator','budget','transactions'].includes(page)) status.textContent=`市場資料：${marketHeaderLabel()}`;
+    if (status) status.textContent=`市場資料：${marketHeaderLabel()}`;
     return;
   }
   render();
@@ -542,7 +542,6 @@ function currentYearMonth() { return today().slice(0,7); }
 function currentAnnualBudget(item) { return calculateBudgetSummaryAt({selectedTarget:'NEEDS_AND_WANTS',bufferRateBps:0},[{...item,isActive:true}],{inflationRate:Number(settings.retirementInflationRate)/100,asOfMonth:currentYearMonth(),fallbackBaseMonth:currentYearMonth()}).targetAnnual; }
 function budgetSummary(asOfMonth = currentYearMonth()) { return calculateBudgetSummaryAt(budgetPlan(), budgetItems, { inflationRate:Number(settings.retirementInflationRate)/100, asOfMonth, fallbackBaseMonth:currentYearMonth() }); }
 function currentMonthlyTarget() { return budgetSummary().targetMonthly; }
-function currentTargetLabel() { return '退休生活預算明細'; }
 function projectionMonthlyContribution() { return normaliseProjectionSetting(settings.retirementMonthlyContribution,0,0,10000000); }
 function budgetItemCard(item, index, total) {
   const annual=currentAnnualBudget(item), monthly=annual/12, bucket=item.bucket==='NEED'?'基本需要':'品質想要';
@@ -651,13 +650,13 @@ function livingBudgetPage() {
 }
 function navIcon(id) {
   const paths={
-    overview:'<path d="M3 12h7V3H3v9Zm11 9h7v-9h-7v9ZM3 21h7v-5H3v5Zm11-13h7V3h-7v5Z"/>',
-    dividends:'<path d="M4 19V9m5 10V5m5 14v-7m5 7V3"/><path d="M2 21h20"/>',
-    budget:'<path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5M16.5 16.5l1.5 1.5 3-3"/>',
-    'retirement-calculator':'<path d="M4 19V5h16v14H4Z"/><path d="m7 15 3-3 2 2 5-6"/><path d="M14 8h3v3"/>',
-    transactions:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="7" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="10" cy="18" r="1"/>',
+    overview:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    dividends:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15l2.5 2.5L16 13"/>',
+    budget:'<path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h15v8a2 2 0 0 1-2 2H6a3 3 0 0 1-3-3V7"/><path d="M21 13h-4a2 2 0 1 0 0 4h4"/>',
+    'retirement-calculator':'<path d="M8 3h8m-6 0v6L4 18a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3l-6-9V3M7 14h10"/>',
+    transactions:'<rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="3" width="4" height="18" rx="1"/><rect x="17" y="8" width="4" height="13" rx="1"/>',
     'stock-comparison':'<path d="M3 3v18h18M6 16l4-6 4 3 6-8M6 19l4-3 4 2 6-5"/>',
-    'market-data':'<path d="M4 4h16v16H4zM4 9h16M9 4v16"/>',
+    'market-data':'<path d="M20 10a8 8 0 0 0-14-3l-2 3m0-6v6h6m-6 4a8 8 0 0 0 14 3l2-3m0 6v-6h-6"/>',
     settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6 1.7 1.7 0 0 0 10 3v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/>'
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[id]||''}</svg>`;
@@ -678,6 +677,35 @@ function facebookCommunityCard(placement) {
     </a>
   </section>`;
 }
+function dashboardSidebar() {
+  const groups = { overview:'我的退休計畫', 'market-data':'工具與管理' };
+  const navigation = Object.entries(PAGE_LABELS).map(([id, name]) => {
+    const heading = groups[id] ? `<p class="nav-section-label">${groups[id]}</p>` : '';
+    const active = page === id ? 'class="active" aria-current="page"' : '';
+    return `${heading}<button type="button" data-page="${id}" ${active}><i>${navIcon(id)}</i><span>${name}</span></button>`;
+  }).join('');
+  return `<aside>
+    <div class="sidebar-heading">
+      <a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a>
+      <button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+    <div class="mobile-nav-panel" id="mobileNavigationPanel">
+      <div class="mobile-nav-heading">
+        <div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div>
+        <button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </div>
+      <nav aria-label="主要導覽">${navigation}</nav>
+      <sj-theme variant="menu"></sj-theme>
+      ${facebookCommunityCard('sidebar')}
+      <div class="privacy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        <b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定 <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button>
+  </aside>`;
+}
+
 function render() {
   if (isCloudMode() && !cloudUser) return;
   if (page === 'transactions' && formDrafts.has('transactionForm')) {
@@ -688,7 +716,7 @@ function render() {
   accountMenuCleanup = null;
   document.body?.classList.remove('mobile-nav-open');
   const m = page === 'overview' ? metrics() : null;
-  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span></button>`).join('')}</nav><sj-theme variant="menu"></sj-theme>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${page === 'budget' ? '' : facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}${page === 'budget' ? facebookCommunityCard('mobile') : ''}</main></div>${transactionModal()}${aiImportGuide()}`;
+  root.innerHTML = `<div class="shell">${dashboardSidebar()}<main id="main-content" tabindex="-1">${header()}${page === 'budget' ? '' : facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}${page === 'budget' ? facebookCommunityCard('mobile') : ''}</main></div>${transactionModal()}${aiImportGuide()}`;
   formDrafts.bind(document.querySelector('#budgetItemForm'), budgetEditId);
   formDrafts.bind(document.querySelector('#transactionForm'), transactionEditId);
   bind();
@@ -771,15 +799,25 @@ function splitEventDetails(stock) {
   return `<details class="split-events"><summary>分割與面額變更紀錄（${events.length}）</summary><p>股數倍率由參考價校驗推得；行情表保留原始價格，漲跌幅使用調整後的前收盤價。</p><ul>${events.map(event => `<li>${escapeHtml(event.date)} · ${escapeHtml(event.type)} · 股數 × ${Number(event.ratio.toPrecision(8))}</li>`).join('')}</ul></details>`;
 }
 function header() {
-  if (page === 'stock-comparison') return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">額外工具</p><h1>股票比較</h1><p>同一段時間，從同一個起點看表現。</p></div><div class="header-actions"><sj-theme></sj-theme>${accountControls()}</div></header>`;
-  const marketSummary=marketSyncSummary();
-  const subtitle=page==='stock-comparison' ? '選擇股票與日期，比較分割調整後的累積漲跌幅或含息總報酬。' : page==='budget' ? (budgetItems.length ? '管理生活支出，掌握退休後每月需要多少。' : '先記下一筆日常支出，開始建立退休生活費目標。') : page==='retirement-calculator' ? '結合持股、生活預算與投入計畫，推算退休時間。' : page==='transactions' ? '管理交易紀錄，系統會自動計算持股與成本。' : page==='settings' ? (cloudUser?'顯示方式與雲端帳號資料管理。':'顯示方式與本機資料管理。') : `市場資料：${marketHeaderLabel(marketSummary)}`;
+  const subtitles = {
+    budget: budgetItems.length ? '管理生活支出，掌握退休後每月需要多少。' : '先記下一筆日常支出，開始建立退休生活費目標。',
+    'retirement-calculator': '結合持股、生活預算與投入計畫，推算退休時間。',
+    transactions: '管理交易紀錄，系統會自動計算持股與成本。',
+    'stock-comparison': '同一段時間，從同一個起點看表現。',
+    settings: cloudUser ? '顯示方式與雲端帳號資料管理。' : '顯示方式與本機資料管理。',
+  };
+  const status = subtitles[page]
+    ? `<p class="page-subtitle">${subtitles[page]}</p>`
+    : `<p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">市場資料：${escapeHtml(marketHeaderLabel())}</p>`;
   const budgetAction = page === 'budget'
     ? `<button class="primary budget-add-button" type="button" id="startBudget" aria-expanded="${budgetEditorOpen}">＋ 新增一筆生活費</button>`
     : '';
-  const action = budgetAction + '<sj-theme></sj-theme>' + accountControls();
-  return `<header class="${cloudUser ? 'has-account' : ''}${budgetAction ? ' budget-page-header' : ''}"><div><p class="eyebrow">存股退休</p><h1>${PAGE_LABELS[page]}</h1><p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(subtitle)}</p></div><div class="header-actions">${action}</div></header>`;
+  return `<header class="page-header${cloudUser ? ' has-account' : ''}${budgetAction ? ' budget-page-header' : ''}">
+    <div class="page-heading"><h1>${PAGE_LABELS[page]}</h1>${status}</div>
+    <div class="header-actions">${budgetAction}<sj-theme></sj-theme>${accountControls()}</div>
+  </header>`;
 }
+
 function getOnboardingState(items = budgetItems, txs = transactions) {
   const budgetDone = items.some(item => item.isActive !== false && Number(item.occurrenceAmount) > 0);
   const holdingsDone = txs.length > 0;
@@ -789,16 +827,49 @@ function getOnboardingState(items = budgetItems, txs = transactions) {
   const isComplete = completedCount === totalSteps;
   return { budgetDone, holdingsDone, completedCount, totalSteps, progressPercent, isComplete };
 }
-function overviewJourneyCard(onboarding = getOnboardingState()) {
+function overviewJourneyCard(onboarding = getOnboardingState(), landscape = '') {
   if (onboarding.isComplete) return '';
   const step1Done = onboarding.budgetDone;
   const step2Done = onboarding.holdingsDone;
   const step2ButtonClass = step2Done || !step1Done ? 'secondary' : 'primary';
-  return `<section class="journey-card" aria-labelledby="journey-title"><div class="journey-header"><div><p class="eyebrow">新手開始</p><h2 id="journey-title">先完成 2 件事</h2><p>新增每月生活費並加入持股資料，就能看到股息可支付幾成退休生活費。</p></div><div class="journey-progress-wrap"><span class="journey-status">已完成 ${onboarding.completedCount}／${onboarding.totalSteps}</span><div class="journey-progress" role="progressbar" aria-label="新手設定進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${onboarding.progressPercent}"><i style="width:${onboarding.progressPercent}%"></i></div></div></div><div class="journey-tasks"><article class="journey-task ${step1Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step1Done ? '✓' : '1'}</div><div class="journey-task-body"><b>新增一筆生活費</b><p>從房租或餐費開始，換算退休後每月需要多少錢。</p></div><button class="${step1Done ? 'secondary' : 'primary'}" data-onboarding-action="budget"${step1Done ? '' : ' data-budget-intent="add"'}>${step1Done ? '查看預算明細' : '前往新增生活費 →'}</button></article><article class="journey-task ${step2Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step2Done ? '✓' : '2'}</div><div class="journey-task-body"><b>加入持股資料</b><p>匯入券商 CSV，或手動新增一筆買進交易。</p></div><button class="${step2ButtonClass}" data-onboarding-action="transactions">${step2Done ? '管理交易紀錄' : '加入持股 →'}</button></article></div></section>`;
+  return `<section class="journey-card" aria-labelledby="journey-title">
+    <div class="journey-header${landscape ? ' overview-scene' : ''}">
+      ${landscape}
+      <div>
+        <h2 id="journey-title">${onboarding.completedCount ? '再完成一步，就能看退休進度' : '開始規劃你的退休生活'}</h2>
+        <p>填入生活費和持股，看看股息能支付多少退休開銷。</p>
+      </div>
+      <div class="journey-progress-wrap">
+        <span class="journey-status">已完成 ${onboarding.completedCount}／${onboarding.totalSteps}</span>
+        <div class="journey-progress" role="progressbar" aria-label="新手設定進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${onboarding.progressPercent}"><i style="width:${onboarding.progressPercent}%"></i></div>
+      </div>
+    </div>
+    <div class="journey-tasks">
+      <article class="journey-task ${step1Done ? 'is-done' : ''}">
+        <div class="journey-task-badge" aria-hidden="true">${step1Done ? '✓' : '1'}</div>
+        <div class="journey-task-body"><b>新增一筆生活費</b><p>從房租或餐費開始，換算每月預算。</p></div>
+        <button class="${step1Done ? 'secondary' : 'primary'}" data-onboarding-action="budget"${step1Done ? '' : ' data-budget-intent="add"'}>${step1Done ? '查看預算明細' : '前往新增生活費 →'}</button>
+      </article>
+      <article class="journey-task ${step2Done ? 'is-done' : ''}">
+        <div class="journey-task-badge" aria-hidden="true">${step2Done ? '✓' : '2'}</div>
+        <div class="journey-task-body"><b>加入持股資料</b><p>匯入券商 CSV，或手動新增買進交易。</p></div>
+        <button class="${step2ButtonClass}" data-onboarding-action="transactions">${step2Done ? '管理交易紀錄' : '加入持股 →'}</button>
+      </article>
+    </div>
+  </section>`;
 }
+
 function onboardingPreview() {
-  return `<section class="onboarding-preview" aria-labelledby="onboarding-preview-title"><div><p class="eyebrow">完成設定後</p><h2 id="onboarding-preview-title">一眼看懂退休準備進度</h2><p>先加入第一筆資料，總覽就會開始呈現真正與你有關的數字。</p></div><div class="onboarding-preview-items"><article><b>生活費覆蓋程度</b><span>股息可支付幾成退休生活費</span></article><article><b>持股成本與市值</b><span>掌握目前投入與資產變化</span></article><article><b>資產成長軌跡</b><span>查看長期累積的變化趨勢</span></article></div></section>`;
+  return `<section class="onboarding-preview" aria-labelledby="onboarding-preview-title">
+    <h2 id="onboarding-preview-title">完成設定後，你可以看到</h2>
+    <div class="onboarding-preview-items">
+      <article>${navIcon('budget')}<b>生活費覆蓋率</b><span>每月股息離生活費目標還差多少</span></article>
+      <article>${navIcon('transactions')}<b>持股成本與市值</b><span>比較目前市值與投入金額</span></article>
+      <article>${navIcon('stock-comparison')}<b>資產走勢</b><span>追蹤持股市值的長期變化</span></article>
+    </div>
+  </section>`;
 }
+
 function retirementBirthMonthIsConfirmed() {
   return settings.retirementBirthMonthConfirmed===true&&isYearMonth(settings.retirementBirthMonth);
 }
@@ -808,52 +879,134 @@ function personalStorageLabel() {
 function overviewBirthMonthPrompt() {
   return `<section class="overview-birth-card" aria-labelledby="overview-birth-title"><div class="overview-birth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M6 20v-2a6 6 0 0 1 12 0v2M5 4h14v16H5z"/></svg></div><div class="overview-birth-copy"><p class="eyebrow">完成退休試算</p><h2 id="overview-birth-title">還差一步，就能算出退休時間</h2><p>請輸入出生年月，系統才能換算目前年齡與預估退休年月。</p></div><form id="overviewBirthMonthForm" class="overview-birth-form" novalidate><label for="overviewBirthMonth">出生年月</label><div><input id="overviewBirthMonth" class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" required aria-describedby="overviewBirthHint overviewBirthError"></div><small id="overviewBirthHint">選擇出生年月後會自動開始試算；${personalStorageLabel()}。</small><small id="overviewBirthSaveStatus" role="status">選擇後會自動開始試算。</small><small id="overviewBirthError" class="field-error" role="alert"></small></form></section>`;
 }
-function overviewRetirementSnapshot() {
+// Use the same projection for the summary and the detailed retirement timeline.
+function overviewProjection() {
+  if (!retirementBirthMonthIsConfirmed()) return null;
+  if (transactions.length && !dividendForecast().coverageComplete) return null;
+  const projection = calculateRetirementProjection(projectionInput());
+  return projection.currentMonthlyExpense ? projection : null;
+}
+
+function overviewCoverage(dividends, landscape, incomePending) {
+  const target = currentMonthlyTarget();
+  const avg = incomePending ? null : dividends.avg;
+  const hasGoal = target > 0;
+  const coverage = avg != null && hasGoal ? avg / target * 100 : null;
+  const reached = coverage != null && coverage >= 100;
+  const percent = Math.min(coverage ?? 0, 100);
+  const pending = !transactions.length ? '待加入持股' : '待同步';
+  const period = dividends.elapsedMonths === 1 ? '今年 1 月' : `今年 1 月至 ${dividends.elapsedMonths} 月`;
+  const gap = reached ? '每月多出' : '每月還差';
+  const result = coverage == null ? '' : `<span class="goal-difference">${reached ? '已達標 · ' : ''}${gap} <b>${fmt(Math.abs(target - avg))}</b></span>`;
+  return `<section class="blue-goal-card overview-scene${reached ? ' is-reached' : ''}" aria-labelledby="coverage-title">
+    ${landscape}
+    <div class="blue-goal-main">
+      <h2 id="coverage-title">退休生活費覆蓋率</h2>
+      <strong class="blue-goal-value">${coverage == null ? (hasGoal ? pending : '尚未設定') : `${Number(coverage.toFixed(1))}%`}</strong>
+      <p>平均月股息 <b>${fmt(avg)}</b><span>／</span>每月目標 <b>${hasGoal ? fmt(target) : '尚未設定'}</b></p>
+      ${coverage == null ? '' : `<div class="blue-progress" role="progressbar" aria-label="退休生活費覆蓋率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><i style="width:${percent}%"></i></div>`}
+      <div class="goal-summary">${result}<button type="button" data-page="budget">${hasGoal ? '查看生活預算' : '設定生活預算'} <span aria-hidden="true">→</span></button></div>
+      <small>${incomePending ? '持股與配息資料齊全後顯示平均月股息' : `依${period}已發放的股息平均計算`}</small>
+    </div>
+  </section>`;
+}
+
+function overviewRetirementTiming(projection) {
+  if (projection.targetAge == null) return null;
+  const months = Math.max(0, Math.round(projection.yearsToTarget * 12));
+  const years = Math.floor(months / 12);
+  const duration = [years && `${years} 年`, months % 12 && `${months % 12} 個月`].filter(Boolean).join(' ');
+  return {
+    now: months === 0,
+    duration,
+    date: projectionYearMonthLabel(projection.retirementMonth),
+    headline: months === 0 ? '現在可退休' : `${projection.targetAge} 歲`,
+  };
+}
+
+function overviewRetirementSnapshot(projection = overviewProjection()) {
   if (!retirementBirthMonthIsConfirmed()) return overviewBirthMonthPrompt();
-  const forecast=dividendForecast();
-  if(transactions.length && !forecast.coverageComplete)return dividendCoverageNotice(forecast);
-  const projection=calculateRetirementProjection(projectionInput()),found=projection.targetAge!=null;
-  if (!projection.currentMonthlyExpense) return '';
-  const remainingMonths=found?Math.max(0,Math.round(projection.yearsToTarget*12)):null;
-  const remainingYears=remainingMonths==null?null:Math.floor(remainingMonths/12),remainingMonthPart=remainingMonths==null?null:remainingMonths%12;
-  const isRetiredNow=found&&remainingMonths===0;
-  const remainingLabel=!found?'依目前條件推演至 100 歲，尚未找到可退休年齡。':isRetiredNow?'依目前資產、股息與生活費推算，現在開始退休也可支應至 100 歲。':`距離預估退休時間還有 ${remainingYears} 年${remainingMonthPart?` ${remainingMonthPart} 個月`:''}。`;
+  if (!projection) {
+    const forecast = dividendForecast();
+    return transactions.length && !forecast.coverageComplete ? dividendCoverageNotice(forecast) : '';
+  }
+  const timing = overviewRetirementTiming(projection);
+  const found = timing != null;
+  const isRetiredNow = timing?.now;
+  const remainingLabel = !found ? '依目前條件推演至 100 歲，尚未找到可退休年齡。'
+    : isRetiredNow ? '依目前資產、股息與生活費推算，現在開始退休也可支應至 100 歲。'
+    : `距離預估退休時間還有 ${timing.duration}。`;
   const rawMarker=found?(projection.targetAge-projection.currentAge)/Math.max(1,100-projection.currentAge)*100:100;
   const markerPercent=Math.max(0,Math.min(100,rawMarker));
   const status=isRetiredNow?'現在可退休':found?'可支應至 100 歲':'100 歲前尚未達標';
-  const headline=isRetiredNow?'現在可退休':found?`${projection.targetAge} 歲`:'需要調整條件';
-  const retirementDate=found?`約 ${projectionYearMonthLabel(projection.retirementMonth)}`:'提高投入或調整生活費';
+  const headline = timing?.headline ?? '需要調整條件';
+  const retirementDate = found ? `約 ${timing.date}` : '提高投入或調整生活費';
   const timeline=!found?`<p class="overview-retirement-adjustment">目前資產與投入尚不足以在 100 歲前達成設定條件，可前往完整試算比較不同投入計畫。</p>`:`<div class="overview-retirement-timeline ${isRetiredNow?'is-now':''}" role="img" aria-label="目前 ${projection.currentAge} 歲，${isRetiredNow?'現在已具備退休條件':`預估 ${projection.targetAge} 歲可退休`}，試算可支應至 100 歲"><b class="overview-retirement-marker-label" style="left:${markerPercent}%">退休</b><span class="overview-retirement-timeline-fill" style="width:${markerPercent}%"></span><span class="overview-retirement-timeline-dot" style="left:${markerPercent}%"></span><div class="overview-retirement-timeline-labels"><span>現在 · ${projection.currentAge} 歲</span><span>試算終點 · 100 歲</span></div></div>`;
   const primaryFactLabel=isRetiredNow?'現在退休時資產':'退休時預估資產';
   const primaryFactHint=isRetiredNow?'以目前持股市值估算':'含持續投入與報酬';
   const thirdFact=isRetiredNow?`<article><span>退休時預估年股息</span><strong>${fmt(projection.projectedAssets*projection.dividendYield)}</strong><small>以目前持股近 12 個月配息推估</small></article>`:`<article><span>目前每月投入</span><strong>${fmt(projection.monthlyContribution)}</strong><small>${projection.monthlyContribution===0?'目前未設定每月投入':'使用儲存的投入計畫'}</small></article>`;
   const title=isRetiredNow?'現在已具備退休條件':'依目前計畫，你最早可以在';
-  const intro=isRetiredNow?'已綜合目前資產、股息與生活費；現在開始退休也可支應至 100 歲。':'已綜合目前資產、股息、生活費與每月投入。';
+  const intro=isRetiredNow?'依目前資產、股息與生活費推算。':'已綜合目前資產、股息、生活費與每月投入。';
   const actionLabel=isRetiredNow?'查看完整退休試算 →':'調整試算條件 →';
   return `<section class="overview-retirement-card ${found?'is-ready':'is-behind'} ${isRetiredNow?'is-retired-now':''}" aria-labelledby="overview-retirement-title"><div class="overview-retirement-main"><div class="overview-retirement-heading"><div><p class="eyebrow">退休時間試算</p><h2 id="overview-retirement-title">${title}</h2><p>${intro}</p></div><span class="overview-retirement-status">${status}</span></div><div class="overview-retirement-answer"><strong>${headline}</strong><span>${retirementDate}</span></div><p class="overview-retirement-copy">${remainingLabel}退休後優先以股息支付生活費，不足部分才依設定賣股提領。</p>${timeline}</div><div class="overview-retirement-side"><div class="overview-retirement-facts"><article><span>${primaryFactLabel}</span><strong>${found?fmt(projection.projectedAssets):'—'}</strong><small>${found?primaryFactHint:'目前條件尚未達標'}</small></article><article><span>100 歲預估剩餘</span><strong>${found?fmt(projection.assetsAtLifeExpectancy):'—'}</strong><small>${found?'已扣除生活費提領':'目前條件尚未達標'}</small></article>${thirdFact}<article><span>提領率上限</span><strong>${(projection.withdrawalRate*100).toFixed(1)}%</strong><small>股息不足時使用</small></article></div><div class="overview-retirement-actions"><button class="primary" data-page="retirement-calculator">${actionLabel}</button><button class="secondary" data-page="budget">查看生活預算</button></div><details class="overview-assumptions"><summary>查看計算假設</summary><p class="overview-retirement-assumptions">依年化報酬 ${(projection.annualReturnRate*100).toFixed(1)}%、通膨 ${(projection.inflationRate*100).toFixed(1)}% 推估；結果僅供規劃參考。</p></details></div></section>`;
 }
-function blueDashboardOverview(m) {
-  const avg=m.div.avg;
-  const target=currentMonthlyTarget();
-  const hasGoal=target>0;
-  const coverage=avg != null && hasGoal ? avg/target*100 : null;
-  const gap=avg == null ? null : target-avg;
-  const goalReached=coverage != null && coverage>=100;
+function overviewMetrics(m, projection, { currentYear, yearRows, incomePending }) {
   const syncSummary=marketSyncSummary(),priceCount=m.holdings.filter(item=>item.last).length,allPrices=Boolean(m.holdings.length)&&priceCount===m.holdings.length;
-  const currentYear = String(taipeiClock().year);
-  const yearRows=m.div.rows.filter(row=>row.basis.startsWith(currentYear));
   const paidThisYear=yearRows.filter(row=>!isUpcomingDividend(row)).reduce((sum,row)=>sum+row.amount,0);
   const upcomingThisYear=yearRows.filter(isUpcomingDividend).reduce((sum,row)=>sum+row.amount,0);
-  const averageLabel=`今年 1 月至 ${m.div.elapsedMonths} 月已發放股息平均`;
   const marketChange=allPrices&&m.external > 0 ? m.market-m.external : null;
   const marketChangeRate=marketChange == null ? null : marketChange/m.external*100;
   const marketValueLabel=allPrices?'目前持股市值':priceCount?'估算持股市值':'持股成本';
   const marketChangeLabel=!priceCount?'尚無收盤價；同步後顯示市值':!allPrices?`${priceCount}/${m.holdings.length} 檔使用收盤價，其餘暫以成本估算`:marketChange==null?'尚無外部投入可比較':`投入成果 ${marketChange>=0?'+':'−'}${fmt(Math.abs(marketChange))}（${fmtReturnPercent(marketChangeRate)}）`;
   const marketValueHint=allPrices?`採用截至 ${escapeHtml(syncSummary.latestDate||'最近交易日')} 的收盤價`:priceCount?'此為混合收盤價與成本的估算值':'目前只顯示交易取得成本，不代表市場價值';
-  const goalAside=!hasGoal ? `<span>退休目標尚未設定</span><strong>設定生活預算</strong><button data-page="budget">開始規劃 →</button>` : goalReached ? `<span class="goal-status">已達成目標</span><strong>${fmt(Math.abs(gap))}</strong><small>平均每月超過目標</small>` : `<span>尚未達標</span><strong>${fmt(gap)}</strong><small>平均每月仍需補足</small>`;
-  const onboarding=getOnboardingState(), journey=overviewJourneyCard(onboarding),retirementSnapshot=onboarding.isComplete?overviewRetirementSnapshot():'';
-  if (!onboarding.budgetDone && !onboarding.holdingsDone) return `${journey}${onboardingPreview()}`;
-  return `${journey}<section class="blue-goal-card ${goalReached?'is-reached':'is-progress'} ${hasGoal?'':'is-unset'}"><div class="blue-goal-main"><p class="eyebrow">退休生活費覆蓋率</p><div class="blue-goal-value"><strong>${coverage==null?'尚無資料':`${coverage.toFixed(1)}%`}</strong><span>股息目前可支付幾成退休生活費 · ${averageLabel}</span></div><div class="blue-progress" role="progressbar" aria-label="退休生活費覆蓋率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(coverage||0,100).toFixed(0)}"><i style="width:${Math.min(coverage||0,100)}%"></i></div><p>平均月股息 <b>${fmt(avg)}</b><span>／</span>退休月現金流目標 <b>${hasGoal?fmt(target):'尚未設定'}</b></p><small class="goal-source">${currentTargetLabel()} <button data-page="budget">查看明細</button></small></div><div class="blue-goal-gap">${goalAside}</div></section>${retirementSnapshot}<section class="blue-kpis"><article><span>${marketValueLabel}</span><strong>${fmt(m.market)}</strong><small class="market-change ${marketChange == null ? '' : marketChange>=0?'positive':'negative'}">${marketChangeLabel}</small><small>${marketValueHint}</small></article><article><span>${currentYear} 年已入帳股息</span><strong>${fmt(paidThisYear)}</strong><small>不包含尚未發放項目</small></article><article><span>${currentYear} 年預計再入帳</span><strong>${fmt(upcomingThisYear)}</strong><small>已公告、尚未發放</small></article></section>${transactions.length?`<section class="panel asset-trend-panel"><div class="panel-title trend-heading"><div><p class="eyebrow">資產軌跡</p><h2>資產走勢</h2></div></div><div id="trendChartMount">${trendChart()}</div></section>`:emptyState()}`;
+  const timing = projection && overviewRetirementTiming(projection);
+  const incomeHint = transactions.length ? '待補齊配息資料' : '待加入持股';
+  return `<section class="blue-kpis" aria-label="投資摘要">
+    <article>
+      <h2>${navIcon('transactions')}${marketValueLabel}</h2>
+      <strong>${fmt(m.market)}</strong>
+      <small class="market-change ${marketChange == null ? '' : marketChange >= 0 ? 'positive' : 'negative'}">${marketChangeLabel}</small>
+      <small>${marketValueHint}</small>
+    </article>
+    <article>
+      <h2>${navIcon('dividends')}${currentYear} 年已入帳股息</h2>
+      <strong>${incomePending ? '—' : fmt(paidThisYear)}</strong>
+      <small>${incomePending ? incomeHint : projection ? `今年預計再入帳 ${fmt(upcomingThisYear)}` : '不含尚未發放項目'}</small>
+    </article>
+    ${projection ? `<article>
+      <h2>${navIcon('retirement-calculator')}預估最早退休</h2>
+      <strong>${timing?.headline ?? '尚未達標'}</strong>
+      <small>${timing ? timing.date : '依目前條件推算至 100 歲'}</small>
+      ${timing ? `<small>${timing.now ? '預估可支應至 100 歲' : `還有 ${timing.duration}`}</small>` : ''}
+    </article>` : `<article>
+      <h2>${navIcon('retirement-calculator')}${currentYear} 年預計再入帳</h2>
+      <strong>${incomePending ? '—' : fmt(upcomingThisYear)}</strong>
+      <small>${incomePending ? incomeHint : '已公告、尚未發放'}</small>
+    </article>`}
+  </section>`;
+}
+
+function blueDashboardOverview(m) {
+  const onboarding = getOnboardingState();
+  const firstVisit = !onboarding.budgetDone && !onboarding.holdingsDone;
+  const landscape = `<img class="overview-landscape" src="${escapeHtml(root.dataset?.landscape || './journey.svg')}" alt="" width="1080" height="600">`;
+  const journey = overviewJourneyCard(onboarding, firstVisit ? landscape : '');
+  if (firstVisit) return `${journey}${onboardingPreview()}`;
+
+  const currentYear = String(taipeiClock().year);
+  const yearRows = m.div.rows.filter(row => row.basis.startsWith(currentYear));
+  const incomePending = !onboarding.holdingsDone || (!yearRows.length && !dividendForecast().coverageComplete);
+  const projection = onboarding.isComplete ? overviewProjection() : null;
+  const snapshot = onboarding.isComplete ? overviewRetirementSnapshot(projection) : '';
+  const chart = transactions.length ? `<section class="panel asset-trend-panel" aria-labelledby="asset-trend-title">
+    <div class="panel-title trend-heading"><h2 id="asset-trend-title">資產走勢</h2></div>
+    <div id="trendChartMount">${trendChart()}</div>
+  </section>` : emptyState();
+  return `${journey}<div class="overview-sections">
+    ${overviewCoverage(m.div, landscape, incomePending)}
+    ${overviewMetrics(m, projection, { currentYear, yearRows, incomePending })}
+    ${projection ? chart + snapshot : snapshot + chart}
+  </div>`;
 }
 function projectionInput(overrides = {}) {
   const m=metrics();

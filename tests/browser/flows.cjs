@@ -709,3 +709,53 @@ test('public retirement inputs handle zero rates, income, sale caps and invalid 
     assert.equal(await answer.locator('strong').innerText(), '62');
   }
 });
+
+test('populated overview shares its day/night scene and retirement result across screen sizes', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  const prices = Array.from({length:12}, (_,index) => ({
+    date:`2026-${String(index + 1).padStart(2,'0')}-05`, close:62 + index * 2,
+  }));
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    transactions:[{id:'buy',symbol:'0050',quantity:60000,price:60,date:'2026-01-02',fee:0,acquisitionType:'MANUAL_BUY'}],
+    settings:[{...createDefaultSettings(), retirementBirthMonth:'1986-02', retirementBirthMonthConfirmed:true,
+      retirementMonthlyContribution:20000, marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}],
+    budgetItems:[{id:'rent',planId:'default',sortOrder:0,name:'房租',bucket:'NEED',isActive:true,calculationMode:'RECURRING',
+      occurrenceAmount:30000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-12'}],
+    marketCache:[{id:'0050',symbol:'0050',prices,dividendSchemaVersion:2,splitCheckedThrough:'2026-12-20',
+      dividendCheckedThrough:'2026-12-20',dividendCoverageFrom:'2025-01-01',
+      dividends:[{cash:3,exDate:'2026-05-11',paymentDate:'2026-06-02'},{cash:1,exDate:'2026-12-10',paymentDate:'2026-12-25'}]}],
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#overview');
+  const scene = page.locator('.overview-landscape');
+  await scene.evaluate(img => img.decode());
+  assert.equal(await page.locator('.blue-goal-value').innerText(), '50%');
+  assert.match(await page.locator('.goal-difference').innerText(), /15,000 元/);
+  const metrics = page.locator('.blue-kpis article');
+  assert.match(await metrics.nth(0).innerText(), /5,040,000 元/);
+  assert.match(await metrics.nth(1).innerText(), /180,000 元[\s\S]*60,000 元/);
+  assert.equal(await metrics.nth(2).locator('strong').innerText(), await page.locator('.overview-retirement-answer strong').innerText());
+  for (const width of [1360, 805, 390, 320]) {
+    await page.setViewportSize({width,height:860});
+    await page.emulateMedia({ colorScheme:width <= 390 ? 'dark' : 'light' });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.ok(await page.locator('.trend-milestone-label').evaluateAll(labels => {
+      const boxes = labels.map(el => el.getBoundingClientRect());
+      return boxes.length > 1 && boxes.every((a,i) => boxes.slice(i+1).every(b =>
+        a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom));
+    }), 'milestones overlap at '+width);
+  }
+  await page.locator('[data-trend-frequency="day"]').click();
+  assert.equal(await page.locator('[data-trend-frequency="day"]').getAttribute('aria-pressed'), 'true');
+  await page.locator('.overview-assumptions summary').click();
+  assert.ok(await page.locator('.overview-retirement-assumptions').isVisible());
+  await page.locator('.goal-summary button').click();
+  await page.locator('.budget-page').waitFor();
+});
