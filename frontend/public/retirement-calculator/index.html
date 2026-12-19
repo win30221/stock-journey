@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#2563eb" />
+    <title>退休金試算｜我幾歲能退休？股息、通膨與提領試算｜存股退休</title>
+    <meta name="description" content="免登入退休金試算。輸入年齡、目前資產、每月投入與退休生活費，估算最早退休年齡。調整通膨、股息與賣股提領率，查看資產能否支應到 100 歲。" />
+    <link rel="canonical" href="{{site}}retirement-calculator/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:site_name" content="存股退休 Stock Journey" />
+    <meta property="og:title" content="我幾歲能退休？免費退休金試算｜存股退休" />
+    <meta property="og:description" content="算出最早退休年齡，看看每月多存 5,000 元會差幾年。免登入，資料留在本頁。" />
+    <meta property="og:url" content="{{site}}retirement-calculator/" />
+    <meta property="og:image" content="{{site}}share.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="../mark.svg" />
+    <link rel="stylesheet" href="./calculator.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "存股退休｜退休金試算",
+        "url": "{{site}}retirement-calculator/",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Any",
+        "inLanguage": "zh-Hant-TW",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "TWD" }
+      }
+    </script>
+    <script defer src="./calculator.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav class="wrap" aria-label="主選單">
+        <a class="brand" href="../"><img src="../mark.svg" width="40" height="40" alt="" /><b>存股退休</b><small>STOCK JOURNEY</small></a>
+        <a class="account" href="../#retirement-calculator">登入儀表板 <span aria-hidden="true">→</span></a>
+      </nav>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <h1>退休金試算</h1>
+        <p>以今天的物價估算退休生活費，看看從幾歲開始退休，資產有機會支應到 100 歲。</p>
+      </div>
+      <noscript>請啟用 JavaScript 來試算。你也可以直接閱讀下方的計算方式與範例。</noscript>
+      <div class="planner">
+        <form id="conditions" class="card" novalidate autocomplete="off">
+          <div class="row">
+            <h2>試算條件</h2>
+            <button type="button" class="reset">還原範例</button>
+          </div>
+          <p class="note">免登入，輸入的金額只在這一頁計算。</p>
+          <div class="inputs">
+            <label>目前年齡
+              <span><input id="age" type="number" inputmode="numeric" min="18" max="79" value="35" required />歲</span>
+            </label>
+            <label>可投資資產
+              <span><input id="assets" type="number" inputmode="numeric" min="0" max="10000000000" value="1000000" required />元</span>
+              <small id="assetsHint" aria-hidden="true"></small>
+            </label>
+            <label>每月投入
+              <span><input id="contribution" type="number" inputmode="numeric" min="0" max="10000000" value="20000" required />元</span>
+              <small id="contributionHint" aria-hidden="true"></small>
+            </label>
+            <label>退休每月生活費
+              <span><input id="expense" type="number" inputmode="numeric" min="1" max="10000000" value="30000" required />元</span>
+              <small id="expenseHint" aria-hidden="true"></small>
+            </label>
+          </div>
+          <details id="assumptions">
+            <summary>調整報酬、通膨與提領</summary>
+            <div class="inputs">
+              <label>年化總報酬率
+                <span><input id="returns" type="number" inputmode="decimal" min="0" max="20" step="0.01" value="6" required />%</span>
+              </label>
+              <label>年通膨率
+                <span><input id="inflation" type="number" inputmode="decimal" min="0" max="10" step="0.01" value="2" required />%</span>
+              </label>
+              <label>股息殖利率
+                <span><input id="yield" type="number" inputmode="decimal" min="0" max="20" step="0.01" value="3" required />%</span>
+              </label>
+              <label>年賣股提領上限
+                <span><input id="withdrawal" type="number" inputmode="decimal" min="0" max="10" step="0.01" value="0" required />%</span>
+              </label>
+              <label class="wide">退休後其他固定月收入（不含股息）
+                <span><input id="income" type="number" inputmode="numeric" min="0" max="10000000" value="0" required />元</span>
+              </label>
+            </div>
+            <p class="note">總報酬已含股息。賣股上限設為 0% 時，退休後只用股息和其他收入支付生活費。</p>
+          </details>
+          <p class="note" id="rates"></p>
+          <p role="alert" id="error"></p>
+          <button type="submit" class="primary" disabled>查看試算結果 <span aria-hidden="true">→</span></button>
+          <p class="note">金額單位為新台幣。修改數值後即時更新。</p>
+        </form>
+        <section id="results" tabindex="-1" aria-label="試算結果">
+          <div class="card outcome" aria-live="polite" aria-atomic="true">
+            <div class="scenery">
+              <img src="../journey.svg" alt="" />
+              <h2>預估最早退休年齡</h2>
+              <div id="answer">—</div>
+              <p id="timing">正在準備試算…</p>
+            </div>
+            <dl id="figures" hidden>
+              <div><dt>退休時資產</dt><dd id="balance"></dd></div>
+              <div><dt>退休時月生活費</dt><dd id="monthly"></dd></div>
+              <div><dt>100 歲剩餘資產</dt><dd id="remaining"></dd></div>
+            </dl>
+          </div>
+          <div class="card analysis" hidden>
+            <div class="row"><h2>資產變化</h2><span id="unit" class="note">單位：萬元</span></div>
+            <div id="graph"></div>
+            <div id="compare" hidden>
+              <p id="comparison"></p>
+              <button type="button" id="apply">套用</button>
+            </div>
+            <details id="annual">
+              <summary>查看逐年試算明細</summary>
+              <div class="scroll" role="region" aria-label="逐年資產與生活費" tabindex="0">
+                <table>
+                  <caption>單位為新台幣元。退休後各列的生活費與提領額採用該期支出，資產為期末餘額。</caption>
+                  <thead><tr><th scope="col">年齡</th><th scope="col">階段</th><th scope="col">資產</th><th scope="col">月生活費</th><th scope="col">年賣股額</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </section>
+      </div>
+      <article class="card guide">
+        <h2>退休金要準備多少？</h2>
+        <p>假設退休時每月需要 3 萬元，每年就要 36 萬元。如果只靠股息、殖利率為 3%，第一年需要的本金約為 1,200 萬元（36 萬 ÷ 3%）。這只算了第一年。若 3 萬元是今天的生活費，每年通膨 2%，20 年後每月就需要約 4.46 萬元。</p>
+        <details>
+          <summary>怎麼算出最早退休年齡？</summary>
+          <p>從目前年齡開始逐年嘗試，假設本月剛滿所填歲數。退休前每月底投入固定金額，年化總報酬率除以 12，按月複利。生活費按年通膨調整，其他月收入維持固定。</p>
+          <p>退休後停止投入，先用固定收入和股息支付生活費，缺口才賣股，且每年的賣股金額不得超過年初資產乘以提領上限。資產的年價格成長率為總報酬率減去股息殖利率，多餘股息不再投入。從退休到滿 100 歲每年都能付足生活費，才算達標。</p>
+        </details>
+        <details>
+          <summary>為什麼會顯示「尚未達標」？</summary>
+          <p>依目前設定，從現在到 99 歲都找不到能持續支付生活費的退休起點。可以測試增加每月投入、調整生活費，或確認是否漏填退休後的固定收入。若不領股息也不賣股，生活費就只能靠其他收入支應。</p>
+        </details>
+        <details>
+          <summary>免登入試算和個人儀表板有什麼差別？</summary>
+          <p>這裡採用手動輸入的總額與假設，不讀取持股或儲存試算。<a href="../#retirement-calculator">登入個人儀表板</a>後，可以依實際持股、配息紀錄與生活預算重新試算。本頁數值不會帶入帳號。</p>
+        </details>
+        <p class="note">本工具使用固定報酬與配息假設，未模擬市場波動、報酬順序、稅費或交易成本。結果僅供規劃參考，不保證未來收益，也不構成投資建議。</p>
+      </article>
+    </main>
+  </body>
+</html>

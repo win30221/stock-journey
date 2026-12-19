@@ -29,7 +29,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
     '404.html', 'app.bundle.js', 'google5424173f950aaadf.html', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
-    'my-stock-transactions.csv', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css',
+    'my-stock-transactions.csv', 'retirement-calculator', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css',
   ]);
   assert.equal(fs.readFileSync(path.join(output, 'app.bundle.js'), 'utf8'), buildBundle());
   for (const file of ['styles.css', 'my-stock-transactions.csv']) {
@@ -50,7 +50,20 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   assert.equal(schema['@type'], 'WebSite');
   assert.ok(read('robots.txt').includes(`Sitemap: ${site}sitemap.xml`));
   assert.match(read('robots.txt'), /Disallow: \/api\//);
-  assert.deepEqual([...read('sitemap.xml').matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]), [site]);
+  assert.deepEqual([...read('sitemap.xml').matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]), [site, site+'retirement-calculator/']);
+  const calculator = read('retirement-calculator/index.html');
+  assert.ok(home.includes('href="./retirement-calculator/"'));
+  assert.ok(calculator.includes(`<link rel="canonical" href="${site}retirement-calculator/"`));
+  assert.doesNotMatch(calculator, /noindex|{{site}}|app\.bundle|stock-journey-storage/);
+  const app = JSON.parse(calculator.match(/<script type="application\/ld\+json">([^<]+)</)[1]);
+  assert.equal(app.url, site+'retirement-calculator/');
+  assert.deepEqual(fs.readdirSync(path.join(output, 'retirement-calculator')).sort(),
+    ['calculator.css', 'calculator.js', 'index.html']);
+  for (const file of ['calculator.css', 'calculator.js']) {
+    const version = require('node:crypto').createHash('sha256')
+      .update(read('retirement-calculator/'+file)).digest('hex').slice(0, 16);
+    assert.ok(calculator.includes(`"./${file}?v=${version}"`));
+  }
   assert.match(read('404.html'), /name="robots" content="noindex"/);
   const localOutput = path.join(fixture, 'dist-local');
   execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs'), '--local'], {

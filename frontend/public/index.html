@@ -52,9 +52,12 @@
           <div class="home-wrap">
             <h1>靠存股，<br />我幾歲能<span>退休？</span></h1>
             <p>台股與 ETF 的股息，能支付幾成生活費？<br class="home-wide" />設定每月投入與生活費，試算最早退休年齡。</p>
+            <div class="home-actions">
+              <a class="try-calculator" href="./retirement-calculator/">免登入退休試算 <span aria-hidden="true">→</span></a>
+              <div id="googleSignIn"></div>
+            </div>
             <div id="login">
               <noscript>請啟用 JavaScript 來登入並使用儀表板。</noscript>
-              <div id="googleSignIn"></div>
               <p role="status" id="loginStatus"></p>
               <button type="button" class="secondary" id="retryLogin" hidden>重新整理後重試</button>
             </div>
@@ -76,6 +79,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21 12 8l9 13H3ZM12 8V2l7 2-7 2M9 13l3 2 3-2"/></svg>
               <h2>退休金試算</h2>
               <p>設定生活費、每月投入、報酬率與通膨率，試算從幾歲開始退休，資產有機會支應到 100 歲。</p>
+              <a class="try-link" href="./retirement-calculator/">算算我幾歲能退休 →</a>
             </article>
           </section>
           <section class="home-example">

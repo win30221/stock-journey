@@ -7,14 +7,22 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
 
 const root = path.resolve(__dirname, '../..');
-const types = { 'home.css':'text/css', 'mark.svg':'image/svg+xml', 'journey.svg':'image/svg+xml', 'index.html':'text/html', 'app.bundle.js':'application/javascript', 'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv' };
+const types = {
+  'retirement-calculator/index.html':'text/html',
+  'retirement-calculator/calculator.js':'application/javascript',
+  'retirement-calculator/calculator.css':'text/css',
+  'home.css':'text/css', 'mark.svg':'image/svg+xml', 'journey.svg':'image/svg+xml',
+  'index.html':'text/html', 'app.bundle.js':'application/javascript',
+  'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv',
+};
 let browser, server, origin;
 
 before(async () => {
   browser = await chromium.launch({ executablePath:process.env.CHROME_PATH || undefined, args:['--disable-dev-shm-usage'] });
   server = http.createServer(async (request, response) => {
-    const [, mode, name] = new URL(request.url, 'http://localhost').pathname.split('/');
-    const file = name || 'index.html';
+    const [, mode, ...parts] = new URL(request.url, 'http://localhost').pathname.split('/');
+    const name = parts.join('/');
+    const file = name.endsWith('/') || !name ? name+'index.html' : name;
     if (!['dist', 'dist-local'].includes(mode) || !Object.hasOwn(types, file)) {
       response.writeHead(404).end();
       return;
@@ -488,4 +496,93 @@ test('cloud errors leave the public homepage available with a retry', async t =>
   assert.equal(await page.locator('#loginStatus').innerText(), '稍後再試');
   assert.equal(await page.locator('#features').isVisible(), true);
   assert.equal(await page.locator('.shell').count(), 0);
+});
+
+test('public calculator is linked and explains the model without JavaScript', async t => {
+  const page = await browser.newPage({ javaScriptEnabled:false });
+  t.after(() => page.context().close());
+  await page.goto(origin+'/dist/');
+  await page.locator('.try-calculator').click();
+  assert.equal(page.url(), origin+'/dist/retirement-calculator/');
+  assert.equal(await page.locator('h1').innerText(), '退休金試算');
+  assert.match(await page.locator('article').innerText(), /1,200 萬元/);
+  assert.equal(await page.locator('.primary').isDisabled(), true);
+});
+
+test('anonymous retirement projections match the shared model without login, storage or outbound data', async t => {
+  const page = await newPage(t);
+  const requests = [];
+  page.on('request', request => requests.push(request.url()));
+  const url = origin+'/dist/retirement-calculator/';
+  await page.goto(url);
+  const initialRequests = requests.length;
+  assert.ok(requests.every(url => url.startsWith(origin+'/dist/')));
+  const { calculateRetirementProjection } = await import('../../frontend/js/domain/retirement.js');
+  const model = calculateRetirementProjection({
+    currentMonth:'2026-01', autoRetirementAge:true, currentAge:35, currentAssets:1000000,
+    currentMonthlyExpense:30000, monthlyContribution:20000, annualReturnRate:0.06,
+    dividendYield:0.03, withdrawalRate:0, inflationRate:0.02,
+  });
+  const age = page.locator('#answer strong');
+  assert.equal(await age.innerText(), String(model.targetAge));
+  assert.equal(await page.locator('#monthly').innerText(), '51,207 元');
+  assert.match(await page.locator('#comparison').innerText(), /提早 3 年/);
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#contribution').inputValue(), '25000');
+  assert.equal(await age.innerText(), '59');
+  await page.locator('.reset').click();
+  assert.equal(await age.innerText(), '62');
+  assert.equal(await page.locator('#contribution').inputValue(), '20000');
+  await page.locator('#annual summary').click();
+  assert.equal(await page.locator('tbody tr').count(), model.series.length);
+  assert.equal(await page.locator('tbody tr').last().locator('th').innerText(), '100 歲');
+  for (const width of [1440, 820, 390, 320]) {
+    await page.setViewportSize({width,height:820});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await page.locator('#assets').fill('50000000');
+  assert.equal(await age.innerText(), '35');
+  assert.equal(await page.locator('#compare').isVisible(), false);
+  await page.locator('#assets').fill('0');
+  await page.locator('#contribution').fill('0');
+  assert.equal(await page.locator('#answer').innerText(), '尚未達標');
+  assert.equal(await page.locator('#figures').isVisible(), false);
+  await page.locator('.primary').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'results');
+  assert.equal(page.url(), url);
+  assert.equal(requests.length, initialRequests);
+  assert.deepEqual(await page.evaluate(async () => [localStorage.length, sessionStorage.length,
+    (await indexedDB.databases()).length]), [0,0,0]);
+});
+
+test('public retirement inputs handle zero rates, income, sale caps and invalid fields', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist/retirement-calculator/');
+  await page.locator('#assumptions summary').click();
+  const set = (id, value) => page.locator('#'+id).fill(String(value));
+  await set('returns', 0);
+  await set('inflation', 0);
+  await set('yield', 0);
+  await set('assets', 50000000);
+  const answer = page.locator('#answer');
+  assert.equal(await answer.innerText(), '尚未達標');
+  await set('withdrawal', 4);
+  assert.equal(await answer.locator('strong').innerText(), '35');
+  await set('assets', 0);
+  await set('income', 30000);
+  assert.equal(await answer.locator('strong').innerText(), '35');
+  await set('inflation', 11);
+  await page.locator('#assumptions summary').click();
+  await page.locator('.primary').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'inflation');
+  assert.match(await page.locator('#error').innerText(), /通膨/);
+  assert.equal(await page.locator('.analysis').isVisible(), false);
+  await set('inflation', 2);
+  for (const [id, value] of [['age', 17], ['age', 80], ['age', 35.5], ['assets', -1], ['expense', ''], ['expense', 0]]) {
+    await set(id, value);
+    assert.equal(await page.locator('#'+id).getAttribute('aria-invalid'), 'true');
+    assert.equal(await answer.innerText(), '等待輸入');
+    await page.locator('.reset').click();
+    assert.equal(await answer.locator('strong').innerText(), '62');
+  }
 });

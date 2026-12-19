@@ -4,6 +4,8 @@
 
 ## 現在的架構
 
+`frontend/public/retirement-calculator/` 是 Cloudflare 獨立的免登入試算入口。建置會單獨打包 `calculator.js`，共用 `frontend/js/domain/retirement.js` 的 `calculateRetirementProjection`，不載入 dashboard、登入元件、行情或帳號儲存。輸入為整數年齡（假設當月生日）和今日幣值的每月預算，台北年月在 UI 邊界傳入，百分比只在輸入時轉為小數。測試請用建置後的 `/retirement-calculator/`，登入版仍用 `/#retirement-calculator`。
+
 Cloudflare 連線版的 Search Console 驗證檔在 `frontend/public/`，由 `scripts/build-pages.cjs` 明列發布。同名的 `functions/google5424173f950aaadf.html.js` 處理帶副檔名的請求，不經過登入流程。
 
 Cloudflare 使用 `frontend/public/index.html` 作為首頁範本。公開介紹、登入容器和舊版備份入口在同一個 `#root`，未登入時保留靜態文字，登入並載入個人資料後由 dashboard 接管。首頁導覽用按鈕捲動以保留原有 hash 書籤。公開樣式限於 `.home`。GitHub Pages 與直接開檔仍以 `frontend/index.html` 啟動原本的本機流程。兩種建置的明確發布清單見 `scripts/build-pages.cjs`。

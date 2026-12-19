@@ -20,9 +20,13 @@ git diff --check
 
 正式網址統一為 [stock-journey.pages.dev](https://stock-journey.pages.dev/)。既有 Pages 專案從 `main` 自動部署；其他分支不自動發布預覽。D1 沿用既有資料庫。
 
-執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布明列的公開首頁、樣式、插圖、分享圖、搜尋引擎檔案、404 頁、最新 bundle 與公開範例 CSV。建置會清空重建 `dist/`，請勿在其中存放資料。GitHub Pages 使用 `node scripts/build-pages.cjs --local` 產生 `dist-local/`。GitHub Pages 本機版保留原本的四個檔案並標記 noindex。下載後也可直接開啟 `frontend/index.html`。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
+執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布明列的公開首頁、免登入試算頁、樣式、插圖、分享圖、搜尋引擎檔案、404 頁、最新 bundle 與公開範例 CSV。建置會清空重建 `dist/`，請勿在其中存放資料。GitHub Pages 使用 `node scripts/build-pages.cjs --local` 產生 `dist-local/`。GitHub Pages 本機版保留原本的四個檔案並標記 noindex。下載後也可直接開啟 `frontend/index.html`。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
 
 建立專案、自動部署與資料搬移步驟見 [Cloudflare Pages 部署指南](docs/cloudflare-pages.md)。
+
+### 免登入退休金試算
+
+[公開試算頁](https://stock-journey.pages.dev/retirement-calculator/) 可直接開啟。用年齡、資產、每月投入與生活費估算退休年齡，也可調整報酬、通膨、股息、提領上限和固定收入。範例數值只供示範。輸入不寫入網址、本機儲存或帳號，也不會帶入登入版。
 
 ### 公開首頁與搜尋
 

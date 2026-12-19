@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
+const { buildSync } = require('esbuild');
 const { buildBundle } = require('./build-static.cjs');
 
 const projectRoot = path.resolve(__dirname, '..');
@@ -20,12 +21,36 @@ function cloudHomepage() {
     .replace('<!-- search-console -->', verification);
 }
 
-// Only the homepage is public. Dashboard hashes and account APIs are not sitemap URLs.
+function versionAssets(html, assets, directory = '') {
+  return html.replace(/"((?:\.\.?\/)[^"]+)"/g, (original, url) => {
+    const name = path.posix.join(directory, url);
+    const content = assets.get(name);
+    if (content == null) return original;
+    const version = createHash('sha256').update(content).digest('hex').slice(0, 16);
+    return `"${url}?v=${version}"`;
+  });
+}
+
+function addCalculator(assets) {
+  const directory = 'retirement-calculator';
+  const root = path.join(publicRoot, directory);
+  const script = buildSync({
+    absWorkingDir:root, entryPoints:['calculator.js'], bundle:true, format:'iife',
+    target:'es2022', charset:'utf8', legalComments:'none', write:false,
+  });
+  assets.set(`${directory}/calculator.js`, script.outputFiles[0].text);
+  assets.set(`${directory}/calculator.css`, fs.readFileSync(path.join(root, 'calculator.css')));
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replaceAll('{{site}}', site);
+  assets.set(`${directory}/index.html`, versionAssets(html, assets, directory));
+}
+
+// Dashboard hashes and account APIs are not sitemap URLs.
 function publicAssets() {
   const assets = new Map();
   for (const file of ['404.html', 'google5424173f950aaadf.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
     assets.set(file, fs.readFileSync(path.join(publicRoot, file)));
   }
+  addCalculator(assets);
   assets.set('robots.txt', `User-agent: *
 Allow: /
 Disallow: /api/
@@ -35,6 +60,7 @@ Sitemap: ${site}sitemap.xml
   assets.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${site}</loc></url>
+  <url><loc>${site}retirement-calculator/</loc></url>
 </urlset>
 `);
   return assets;
@@ -49,22 +75,19 @@ function buildPages({ cloud = true } = {}) {
   const bundle = buildBundle();
   const styles = fs.readFileSync(path.join(frontendRoot, 'styles.css'));
   const assets = cloud ? publicAssets() : new Map();
-  let html = cloud ? cloudHomepage() : fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
+  const html = cloud ? cloudHomepage() : fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
     .replace('<head>', '<head>\n    <meta name="robots" content="noindex" />');
   assets.set('styles.css', styles);
   assets.set('app.bundle.js', bundle);
-  for (const [name, content] of assets) {
-    if (!html.includes(`"./${name}"`)) continue;
-    const version = createHash('sha256').update(content).digest('hex').slice(0, 16);
-    html = html.replaceAll(`"./${name}"`, `"./${name}?v=${version}"`);
-  }
-  assets.set('index.html', html);
+  assets.set('index.html', versionAssets(html, assets));
   assets.set('my-stock-transactions.csv', fs.readFileSync(path.join(frontendRoot, 'my-stock-transactions.csv')));
 
   fs.rmSync(outputDirectory, { recursive: true, force: true });
   fs.mkdirSync(outputDirectory, { recursive: true });
   for (const [file, content] of assets) {
-    fs.writeFileSync(path.join(outputDirectory, file), content);
+    const target = path.join(outputDirectory, file);
+    fs.mkdirSync(path.dirname(target), { recursive:true });
+    fs.writeFileSync(target, content);
   }
   console.log(`built ${path.basename(outputDirectory)}/ for ${cloud ? 'Cloudflare' : 'GitHub'} Pages`);
 }

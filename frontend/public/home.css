@@ -87,3 +87,15 @@
   .home-meter { padding: 14px; }
   .home footer { flex-direction: column; align-items: start; }
 }
+
+.home-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.home .try-calculator, .home .try-link { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; color: var(--blue-strong); font-weight: 650; text-decoration: none; }
+.home .try-calculator { background: white; border: 1px solid var(--blue); padding: 8px 16px; border-radius: 8px; }
+.home .try-calculator:hover { background: var(--blue-soft); }
+.home .try-link { margin-top: 6px; font-size: .94rem; }
+.home .try-link:hover { text-decoration: underline; }
+.home #googleSignIn { display: flex; align-items: center; }
+.home #googleSignIn:empty { display: none; }
+@media (max-width: 960px) {
+  .home-actions { flex-direction: column; align-items: flex-start; }
+}

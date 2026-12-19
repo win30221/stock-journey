@@ -20,7 +20,7 @@ Google Auth Platform 保留「測試」發布狀態。本版只使用 `openid`�
 - `functions/api/[[path]].js`：Pages 必要路由入口，僅轉交 backend；此目錄必須位於 Pages 專案根目錄。
 - `scripts/`、`tests/`、`docs/`：共用建置、測試及文件。
 
-`node scripts/build-pages.cjs` 產生 `dist/`，採用帶有 cloud 模式標記的公開首頁。部署版本不會因 API 失敗而改存本機。靜態產物包含首頁、404 頁、CSS、SVG、社群分享圖、robots.txt、sitemap.xml、bundle 和公開範例 CSV；後端由 Pages 另外打包，不能將整個 repository 上傳為靜態資源。
+`node scripts/build-pages.cjs` 產生 `dist/`，採用帶有 cloud 模式標記的公開首頁。部署版本不會因 API 失敗而改存本機。靜態產物包含首頁、免登入試算頁、404 頁、CSS、SVG、社群分享圖、robots.txt、sitemap.xml、bundle 和公開範例 CSV；後端由 Pages 另外打包，不能將整個 repository 上傳為靜態資源。
 
 ## 1. 建立 Google 登入用戶端
 
@@ -128,6 +128,6 @@ git diff --check
 1. 在 [Google Search Console](https://search.google.com/search-console/) 建立「網址前置字元」資源 `https://stock-journey.pages.dev/`。若已驗證，直接前往第 3 步。
 2. 選「HTML 檔案」時，若 Google 提供的是 `google5424173f950aaadf.html`，請確認[正式站驗證檔](https://stock-journey.pages.dev/google5424173f950aaadf.html)直接回傳 200 與原始檔內容，然後點「驗證」。請保留 `frontend/public/` 內的原檔、建置清單及同名 Pages Function。這個路由直接讀取靜態資源，避開 Pages 對 .html 網址的轉址，僅用於 Cloudflare 連線版。若改用「HTML 標記」，把 `google-site-verification` 的 `content` 值填入 Cloudflare Pages 正式環境的建置變數 `GOOGLE_SITE_VERIFICATION`，重新部署 main。只需公開驗證碼，請勿填入整段 HTML 或 OAuth 密鑰。檢查首頁原始碼出現對應 meta 後，回到 Search Console 點「驗證」。保留變數供日後重新驗證。未設定時建置會省略標記。
 3. 部署後確認 [robots.txt](https://stock-journey.pages.dev/robots.txt) 是純文字，[sitemap.xml](https://stock-journey.pages.dev/sitemap.xml) 是 XML，任意不存在的頁面回傳 404。在「網站地圖」提交 `sitemap.xml`，並用「網址審查」即時測試首頁、要求建立索引。
-4. Sitemap 只列公開首頁。不要加入 hash 分頁、帳號 API、備份或個人資料。robots.txt 僅提供爬蟲指示，帳號資料仍由後端 session 與帳號驗證保護。
+4. Sitemap 列出公開首頁與 [免登入試算頁](https://stock-journey.pages.dev/retirement-calculator/)。檢查兩個網址皆直接回傳 200，且 canonical 與網站地圖一致。不要加入 hash 分頁、帳號 API、備份或個人資料。robots.txt 僅提供爬蟲指示，帳號資料仍由後端 session 與帳號驗證保護。
 
 GitHub Pages 本機版輸出 noindex，避免與正式站競爭。直接開啟原始 `frontend/index.html` 的行為不變。
