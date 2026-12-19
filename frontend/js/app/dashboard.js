@@ -1942,10 +1942,26 @@ async function exportLocalAccountBackup() {
 function startCloudSession() {
   if (cloudSessionStart) return cloudSessionStart;
   cloudSessionStart = (async () => {
-    root.innerHTML = '<section class="cloud-login panel"><p class="eyebrow">STOCK JOURNEY</p><h1>存股退休</h1><p class="cloud-login-intro">把投資紀錄與退休規劃，留在同一個帳號。</p><p role="status" id="loginStatus">正在確認登入狀態…</p><div id="googleSignIn"></div><p class="cloud-login-note">使用 Google 帳號登入，在不同裝置查看已儲存的資料。</p><button type="button" class="secondary" id="retryLogin" hidden>重新整理後重試</button><details class="local-data-migration"><summary>從舊版搬移資料</summary><p>舊本機資料不會自動上傳。先下載備份，登入後再到「設定與備份」匯入。</p><button type="button" class="secondary" id="localBackup">下載舊本機備份</button></details></section>';
-    document.querySelector('#localBackup')?.addEventListener('click', uiAction(exportLocalAccountBackup, '無法匯出本機資料'));
+    // Keep the public HTML in place until the authenticated dashboard renders.
+    // Section navigation must not replace a bookmarked dashboard hash.
+    const navigation = document.querySelector('.home nav');
+    if (navigation) navigation.hidden = false;
+    for (const button of document.querySelectorAll('.home [data-scroll]')) {
+      button.addEventListener('click', () => {
+        const target = document.getElementById(button.dataset.scroll);
+        if (target.tagName === 'DETAILS') target.open = true;
+        target.focus({ preventScroll:true });
+        target.scrollIntoView({ block:'center' });
+      });
+    }
+    const backup = document.querySelector('#localBackup');
+    if (backup) {
+      backup.hidden = false;
+      backup.addEventListener('click', uiAction(exportLocalAccountBackup, '無法匯出本機資料'));
+    }
     document.querySelector('#retryLogin')?.addEventListener('click', () => location.reload());
     const status = document.querySelector('#loginStatus');
+    if (status) status.textContent = '正在確認登入狀態…';
     const showLoginError = error => {
       status.textContent = error.message;
       status.setAttribute('role', 'alert');
@@ -1954,6 +1970,8 @@ function startCloudSession() {
     };
     const activate = async user => {
       cloudUser = user;
+      document.title = '存股退休儀表板';
+      globalThis.scrollTo?.(0, 0);
       accountStore = createCloudDataStore({
         request:(path, options) => cloudRequest(path, { ...options, accountId:user.id }),
         onWriteState:updateAccountSaveState,
@@ -1971,7 +1989,7 @@ function startCloudSession() {
       }
       const config = await cloudRequest('/api/config');
       await loadGoogleSignIn();
-      status.textContent = '使用 Google 登入，開始管理你的投資與退休規劃。';
+      status.textContent = '登入後，可在不同裝置查看投資紀錄。';
       let loggingIn = false;
       globalThis.google.accounts.id.initialize({
         client_id:config.clientId, nonce:config.nonce, auto_select:false,
@@ -1988,7 +2006,7 @@ function startCloudSession() {
           }
         },
       });
-      globalThis.google.accounts.id.renderButton(document.querySelector('#googleSignIn'), { theme:'outline', size:'large', text:'signin_with' });
+      globalThis.google.accounts.id.renderButton(document.querySelector('#googleSignIn'), { theme:'filled_blue', size:'large', text:'signin_with' });
     } catch (error) {
       showLoginError(error);
     }

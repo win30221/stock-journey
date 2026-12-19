@@ -2,7 +2,7 @@
 
 兩種版本均從 `main` 發布。GitHub Pages 使用本機儲存，Cloudflare Pages 使用帳號儲存。
 
-正式網站使用 https://stock-journey.pages.dev/#overview ，Pages 專案名稱為 `stock-journey`。
+正式網站使用 https://stock-journey.pages.dev/ ，Pages 專案名稱為 `stock-journey`。
 
 正式環境沿用現有 D1 `stock-journey-online`（DB binding），Google Cloud 專案也保留 `stock-journey-online` 名稱；這些是既有資源名稱，不代表另開一個網站。Google Client ID 不變，授權 JavaScript origin 已由使用者改為 `https://stock-journey.pages.dev`，公開 Client ID 已設入原站正式環境；不使用 Client Secret。多餘的 `stock-journey-online` Pages 網站已移除；Cloudflare Pages 專案清單已核對只剩 `stock-journey`。D1 與 Google 專案保留。
 
@@ -20,7 +20,7 @@ Google Auth Platform 保留「測試」發布狀態。本版只使用 `openid`�
 - `functions/api/[[path]].js`：Pages 必要路由入口，僅轉交 backend；此目錄必須位於 Pages 專案根目錄。
 - `scripts/`、`tests/`、`docs/`：共用建置、測試及文件。
 
-`node scripts/build-pages.cjs` 產生 `dist/`，並在 HTML 加入 cloud 模式標記。部署版本不會因 API 失敗而改存本機。公開產物仍只有 HTML、CSS、bundle 和公開範例 CSV；後端由 Pages 另外打包，不能將整個 repository 上傳為靜態資源。
+`node scripts/build-pages.cjs` 產生 `dist/`，採用帶有 cloud 模式標記的公開首頁。部署版本不會因 API 失敗而改存本機。靜態產物包含首頁、404 頁、CSS、SVG、社群分享圖、robots.txt、sitemap.xml、bundle 和公開範例 CSV；後端由 Pages 另外打包，不能將整個 repository 上傳為靜態資源。
 
 ## 1. 建立 Google 登入用戶端
 
@@ -121,3 +121,13 @@ git diff --check
 線上另須驗證 Google 登入／登出、未授權 API、兩帳號隔離、跨裝置新增與衝突、JSON 還原、清除、網路斷線、行動裝置與鍵盤操作。自動測試及 Functions 打包通過，不代表 Google／Cloudflare 控制台已設定或實際瀏覽器驗收已完成。
 
 參考：[Pages Functions](https://developers.cloudflare.com/pages/functions/)、[D1 綁定](https://developers.cloudflare.com/pages/functions/bindings/)、[Google 憑證驗證](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)。
+
+
+## Google Search Console
+
+1. 在 [Google Search Console](https://search.google.com/search-console/) 建立「網址前置字元」資源 `https://stock-journey.pages.dev/`。若已驗證，直接前往第 3 步。
+2. 選「HTML 標記」，把 `google-site-verification` 的 `content` 值填入 Cloudflare Pages 正式環境的建置變數 `GOOGLE_SITE_VERIFICATION`，重新部署 main。只需公開驗證碼，請勿填入整段 HTML 或 OAuth 密鑰。檢查首頁原始碼出現對應 meta 後，回到 Search Console 點「驗證」。保留變數供日後重新驗證。未設定時建置會省略標記。
+3. 部署後確認 [robots.txt](https://stock-journey.pages.dev/robots.txt) 是純文字，[sitemap.xml](https://stock-journey.pages.dev/sitemap.xml) 是 XML，任意不存在的頁面回傳 404。在「網站地圖」提交 `sitemap.xml`，並用「網址審查」即時測試首頁、要求建立索引。
+4. Sitemap 只列公開首頁。不要加入 hash 分頁、帳號 API、備份或個人資料。robots.txt 僅提供爬蟲指示，帳號資料仍由後端 session 與帳號驗證保護。
+
+GitHub Pages 本機版輸出 noindex，避免與正式站競爭。直接開啟原始 `frontend/index.html` 的行為不變。

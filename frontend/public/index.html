@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="stock-journey-storage" content="cloud" />
+    <meta name="theme-color" content="#2563eb" />
+    <!-- search-console -->
+    <title>存股退休｜台股與 ETF 管理、股息追蹤、退休金試算</title>
+    <meta name="description" content="用存股退休整理台股與 ETF 持股、追蹤股息現金流，看看配息能支付幾成生活費。設定每月投入、通膨和提領率，試算最早退休年齡。" />
+    <link rel="canonical" href="{{site}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:site_name" content="存股退休 Stock Journey" />
+    <meta property="og:title" content="存股退休｜靠存股，我幾歲能退休？" />
+    <meta property="og:description" content="管理台股與 ETF，追蹤股息能支付幾成生活費，試算自己的退休時間。" />
+    <meta property="og:url" content="{{site}}" />
+    <meta property="og:image" content="{{site}}share.png" />
+    <meta property="og:image:alt" content="存股退休 Stock Journey，台股與 ETF 管理、股息追蹤與退休金試算" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./home.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "存股退休",
+        "alternateName": "Stock Journey",
+        "url": "{{site}}",
+        "inLanguage": "zh-Hant-TW"
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <main class="home">
+        <div class="home-bar">
+          <div class="home-wrap">
+            <div class="brand"><img src="./mark.svg" width="40" height="40" alt="" /><b>存股退休</b><em>STOCK JOURNEY</em></div>
+            <nav aria-label="首頁導覽" hidden>
+              <button type="button" data-scroll="features">功能介紹</button>
+              <button type="button" data-scroll="questions">常見問題</button>
+              <button type="button" data-scroll="migration">搬移舊資料 <span aria-hidden="true">↓</span></button>
+            </nav>
+          </div>
+        </div>
+        <section class="home-hero">
+          <img class="home-landscape" src="./journey.svg" width="1080" height="600" alt="" fetchpriority="high" />
+          <div class="home-wrap">
+            <h1>靠存股，<br />我幾歲能<span>退休？</span></h1>
+            <p>台股與 ETF 的股息，能支付幾成生活費？<br class="home-wide" />設定每月投入與生活費，試算最早退休年齡。</p>
+            <div id="login">
+              <noscript>請啟用 JavaScript 來登入並使用儀表板。</noscript>
+              <div id="googleSignIn"></div>
+              <p role="status" id="loginStatus"></p>
+              <button type="button" class="secondary" id="retryLogin" hidden>重新整理後重試</button>
+            </div>
+          </div>
+        </section>
+        <div class="home-wrap">
+          <section id="features" tabindex="-1" aria-label="功能介紹">
+            <article>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 15l4-5 3 2 5-7m-5 0h5v5"/></svg>
+              <h2>台股與 ETF 管理</h2>
+              <p>匯入券商 CSV 或手動記帳，追蹤持股成本、市值與損益。比較股票時，也能切換股價漲跌幅與含息總報酬。</p>
+            </article>
+            <article>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-7 8 2 2 4-4"/></svg>
+              <h2>股息現金流追蹤</h2>
+              <p>按月查看配息，把平均月股息和退休生活費放在一起比較，算出每月還差多少。</p>
+            </article>
+            <article>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21 12 8l9 13H3ZM12 8V2l7 2-7 2M9 13l3 2 3-2"/></svg>
+              <h2>退休金試算</h2>
+              <p>設定生活費、每月投入、報酬率與通膨率，試算從幾歲開始退休，資產有機會支應到 100 歲。</p>
+            </article>
+          </section>
+          <section class="home-example">
+            <div>
+              <h2>股息夠付生活費嗎？</h2>
+              <p>假設每年領到 18 萬元股息，平均每月 15,000 元。若每月需要 30,000 元，股息就能負擔一半的開銷。</p>
+              <small>此為假設範例，實際配息金額與入帳月份可能不同。</small>
+            </div>
+            <div class="home-meter">
+              <div>退休生活費覆蓋率 <strong>50%</strong></div>
+              <div class="home-track" aria-hidden="true"></div>
+              <div>平均月股息 $15,000 <span>目標 $30,000</span></div>
+            </div>
+          </section>
+          <section id="questions" tabindex="-1">
+            <h2>常見問題</h2>
+            <div>
+              <details>
+                <summary>退休年齡是怎麼算的？</summary>
+                <p>從目前資產、每月投入與預期報酬推算未來資產，並考慮通膨後的生活費。退休後優先使用股息，不足時賣股提領。試算會找出符合提領率設定，且資產能支應至 100 歲的最早退休年齡。</p>
+              </details>
+              <details>
+                <summary>比較 ETF 時有算進股息嗎？</summary>
+                <p>預設比較股價漲跌幅。開啟現金股息再投入，會假設在除息日用收盤價買回，也可以另行計入配股。模擬未扣稅費與交易成本，實際報酬可能不同。</p>
+              </details>
+              <details>
+                <summary>為什麼需要 Google 登入？</summary>
+                <p>登入後，交易與退休規劃會儲存在你的帳號，換裝置也能接著使用。舊版存在瀏覽器的資料不會自動上傳。</p>
+              </details>
+              <details id="migration" tabindex="-1">
+                <summary>從舊版搬移資料</summary>
+                <p>請在原本使用的瀏覽器和網址下載備份，再登入連線版，到「設定與備份」匯入。還原會覆蓋帳號內的資料，請先備份。</p>
+                <button type="button" class="secondary" id="localBackup" hidden>下載舊本機備份</button>
+              </details>
+            </div>
+          </section>
+          <footer>存股退休 · Stock Journey<span>試算依據你設定的假設，無法保證未來報酬，亦不構成投資建議。</span></footer>
+        </div>
+      </main>
+    </div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="./app.bundle.js"></script>
+  </body>
+</html>

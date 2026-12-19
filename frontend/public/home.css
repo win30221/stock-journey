@@ -1,0 +1,89 @@
+.home { max-width: none; padding: 0; background: white; color: #102c50; }
+.home-wrap { width: min(1120px, 88%); margin: auto; }
+.home-bar .home-wrap, .home nav, .home footer, .home-meter div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.home-bar .home-wrap { min-height: 78px; }
+.home .brand { padding: 0; }
+.home .brand img { grid-row: span 2; }
+.home [hidden] { display: none; }
+.home nav { gap: 20px; }
+.home nav button { font-size: .94rem; }
+.home nav button:last-child {
+  padding: 10px 18px;
+  background: var(--blue-soft);
+  color: var(--blue-strong);
+}
+.home nav button:last-child:hover { background: #dbeafe; }
+.home-hero { position: relative; isolation: isolate; background: #f4f9ff; }
+.home-landscape { z-index: -1; position: absolute; inset: 0 0 0 auto; height: 100%; width: min(1100px, 100%); }
+.home-hero .home-wrap { padding-block: clamp(60px, 6vw, 95px); }
+.home h1 { font-size: clamp(3rem, 4.6vw, 4.5rem); line-height: 1.24; font-weight: 800; }
+.home h1 span, .home strong { color: #205ce0; }
+.home p { color: #405977; line-height: 1.85; margin: 12px 0 0; }
+.home-hero .home-wrap > p { font-size: clamp(1rem, 1.35vw, 1.15rem); max-width: 52%; margin: 24px 0 28px; }
+.home #login { width: fit-content; max-width: 100%; }
+.home [tabindex="-1"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 6px; }
+.home #loginStatus { margin: 8px 0; font-size: .86rem; min-height: 1.85em; }
+.home #loginStatus[role=alert] { color: var(--red); }
+.home #googleSignIn { min-height: 44px; margin: 0; max-width: 100%; }
+.home #features, .home #questions, .home-example { display: grid; gap: 5%; padding: 64px 0; }
+.home #features { grid-template-columns: repeat(3, 1fr); }
+.home #features svg {
+  display: block;
+  width: 33px;
+  margin-bottom: 18px;
+  stroke: #205ce0;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.home h2 { font-size: 1.6rem; }
+.home article h2 { font-size: 1.26rem; }
+.home-example { grid-template-columns: 1fr 1fr; padding: 48px 5%; align-items: center; background: #f1f7ff; border-radius: 18px; }
+.home small { display: block; margin-top: 12px; color: var(--muted); }
+.home-meter { padding: 24px; background: white; border: 1px solid #d5e4f8; border-radius: 14px; }
+.home-meter strong { font-size: 2rem; }
+.home-meter div:last-child { color: var(--muted); font-size: .875rem; gap: 8px; flex-wrap: wrap; }
+.home-track { height: 12px; margin: 16px 0; border-radius: 6px; background: #e3edfd; }
+.home-track::before { content: ""; width: 50%; height: 100%; background: #205ce0; border-radius: inherit; }
+.home #questions { grid-template-columns: 1fr 2fr; }
+.home #questions h2 { margin-top: 15px; }
+.home details { border-bottom: 1px solid var(--line); }
+.home summary { padding-block: 20px; cursor: pointer; font-weight: 600; }
+.home details p { margin: 0 0 20px; }
+.home details button { margin-bottom: 18px; }
+.home footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--muted); font-size: .84rem; gap: 12px; }
+@media (max-width: 960px) {
+  .home-wide { display: none; }
+  .home-hero .home-wrap > p { text-wrap: pretty; }
+  .home #features { gap: 26px; }
+  .home nav { gap: 4px; }
+  .home-landscape { width: 100%; height: 84%; top: auto; }
+  .home-hero { background: linear-gradient(90deg, #f4f9ff 36%, #c5e5ff 67%); }
+}
+@media (max-width: 740px) {
+  .home-wrap { width: 89%; }
+  .home-bar .home-wrap { min-height: 68px; }
+  .home nav button:not(:last-child) { display: none; }
+  .home nav button:last-child { font-size: .86rem; gap: 6px; padding: 9px 12px; }
+  .home-hero { overflow: hidden; background: #f4f9ff; }
+  .home-hero .home-wrap { padding: 42px 0 70vw; }
+  .home-landscape {
+    top: auto;
+    width: 157%;
+    height: 85vw;
+    mask-image: linear-gradient(transparent, black 42%);
+  }
+  .home h1 { font-size: clamp(2.25rem, 9vw, 3.25rem); }
+  .home-hero .home-wrap > p { max-width: 34em; margin: 18px 0 22px; }
+  .home #features, .home #questions, .home-example { grid-template-columns: 1fr; gap: 22px; padding: 36px 0; }
+  .home #features svg { float: left; width: 25px; margin: 0 12px 0 0; }
+  .home article p { margin-top: 8px; }
+  .home .home-example { padding: 28px 6%; }
+  .home-meter { padding: 14px; }
+  .home footer { flex-direction: column; align-items: start; }
+}
