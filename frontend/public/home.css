@@ -29,7 +29,15 @@
 .home [tabindex="-1"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 6px; }
 .home #loginStatus { margin: 8px 0; font-size: .86rem; min-height: 1.85em; }
 .home #loginStatus[role=alert] { color: var(--red); }
-.home #googleSignIn { min-height: 44px; margin: 0; max-width: 100%; }
+/* Match the Google iframe's light scheme so its transparent margins stay clear. */
+.home #googleSignIn {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  max-width: 100%;
+  color-scheme: light;
+}
 .home #features, .home #questions, .home-example { display: grid; gap: 5%; padding: 64px 0; }
 .home #features { grid-template-columns: repeat(3, 1fr); }
 .home #features svg {
@@ -95,7 +103,6 @@
 .home .try-calculator:hover { background: var(--blue-soft); }
 .home .try-link { margin-top: 6px; font-size: .94rem; }
 .home .try-link:hover { text-decoration: underline; }
-.home #googleSignIn { display: flex; align-items: center; }
 .home #googleSignIn:empty { display: none; }
 @media (max-width: 960px) {
   .home-actions { flex-direction: column; align-items: flex-start; }
