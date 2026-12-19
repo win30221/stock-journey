@@ -54,6 +54,40 @@ async function exportBackup(page) {
   return JSON.parse(await fs.readFile(await download.path(), 'utf8'));
 }
 
+test('budget onboarding opens the form directly and renders a useful blank state at desktop and phone widths', async t => {
+  const page = await newPage(t);
+  for (const width of [1360, 390]) {
+    await page.setViewportSize({width, height:844});
+    await page.goto(origin+'/dist-local/#overview');
+    await page.getByRole('button', {name:'前往新增生活費 →'}).click();
+    await page.locator('#budgetName').waitFor();
+    assert.equal(new URL(page.url()).hash, '#budget');
+    await page.waitForFunction(() => document.activeElement?.id === 'budgetName');
+    await page.locator('#cancelBudgetEdit').click();
+    assert.ok(await page.getByText('尚未設定', {exact:true}).isVisible());
+    assert.equal(await page.locator('#budgetGoalSettings').getAttribute('open'), null);
+    assert.ok(await page.locator('#startBudget').isVisible());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole('button', {name:'餐費', exact:true}).click();
+    assert.equal(await page.locator('#budgetName').inputValue(), '餐費');
+    assert.equal(await page.locator('#budgetFrequency').inputValue(), 'MONTHLY');
+    await page.locator('#cancelBudgetEdit').click();
+  }
+  await page.locator('#startBudget').click();
+  await page.locator('#budgetName').fill('測試月支出');
+  await page.locator('#budgetAmount').fill('12345');
+  await page.locator('#budgetItemForm button[type="submit"]').click();
+  const total = page.locator('.budget-total strong');
+  await total.filter({hasText:'12,345'}).waitFor();
+  await page.reload();
+  await total.filter({hasText:'12,345'}).waitFor();
+  await page.setViewportSize({width:1360, height:900});
+  await navigate(page, 'overview');
+  await page.getByRole('button', {name:'查看預算明細'}).click();
+  assert.equal(new URL(page.url()).hash, '#budget');
+  assert.equal(await page.locator('#budgetItemForm').count(), 0);
+});
+
 test('budget preferences preserve draft controls and navigation restores the unsubmitted item', async t => {
   const page = await newPage(t);
   await page.goto(origin+'/dist-local/#budget');
@@ -63,6 +97,7 @@ test('budget preferences preserve draft controls and navigation restores the uns
   await name.fill('餐費');
   await amount.fill('18000');
   await amount.evaluate(el => { window.initialAmount = el; });
+  await page.locator('#budgetGoalSettings > summary').click();
   assert.equal(await page.locator('#replacementSuggestion').isVisible(), false);
   await page.locator('[data-buffer-rate="10"]').click();
   await page.waitForFunction(() => document.querySelector('[data-buffer-rate="10"]').getAttribute('aria-pressed') === 'true');

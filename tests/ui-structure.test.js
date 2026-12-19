@@ -268,35 +268,10 @@ test('onboarding state accurately derives progress and completion from items and
   });
 });
 
-test('navigation renders actionable step badges during onboarding and hides them when complete', () => {
+test('sidebar leaves onboarding states in the journey card, not navigation', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
-
-  assert.match(source, /function navBadge\(/, 'navBadge helper should exist');
-  assert.match(source, /nav-badge/, 'nav markup should include nav-badge');
-  assert.match(styles, /\.nav-badge\s*\{/, 'styles.css should define .nav-badge');
-  assert.match(styles, /\.nav-badge\.pending/, 'styles.css should define .nav-badge.pending');
-  assert.match(styles, /\.nav-badge\.done/, 'styles.css should define .nav-badge.done');
-
-  const functionSource = source.match(/function navBadge\([\s\S]*?\n\}/)?.[0];
-  assert.ok(functionSource, 'navBadge function source should be extractable');
-
-  const sandbox = {};
-  vm.runInNewContext(`${functionSource}; result = [
-    navBadge('budget', { isComplete: false, budgetDone: false }),
-    navBadge('budget', { isComplete: false, budgetDone: true }),
-    navBadge('transactions', { isComplete: false, holdingsDone: false }),
-    navBadge('transactions', { isComplete: false, holdingsDone: true }),
-    navBadge('budget', { isComplete: true, budgetDone: true }),
-    navBadge('overview', { isComplete: false })
-  ];`, sandbox);
-
-  assert.match(sandbox.result[0], /pending.*待設定/);
-  assert.match(sandbox.result[1], /done.*✓/);
-  assert.match(sandbox.result[2], /pending.*待匯入/);
-  assert.match(sandbox.result[3], /done.*✓/);
-  assert.equal(sandbox.result[4], '');
-  assert.equal(sandbox.result[5], '');
+  assert.doesNotMatch(source, /nav-badge|navBadge/);
+  assert.match(source, /journey-progress/);
 });
 
 test('overview renders comprehensive journey progress card with dual task steps', () => {
@@ -387,7 +362,7 @@ test('budget and transaction pages render contextual step banners during onboard
   ];`, sandbox);
 
   assert.equal(sandbox.result[0], '');
-  assert.match(sandbox.result[1], /第 1 步：新增一筆生活費/);
+  assert.equal(sandbox.result[1], '', 'blank budget already has an add action and shortcuts');
   assert.match(sandbox.result[2], /data-step-action="transactions"/);
   assert.match(sandbox.result[3], /第 2 步：加入持股資料/);
   assert.match(sandbox.result[4], /兩項基礎資料已備齊/);
@@ -405,13 +380,6 @@ test('completion notice survives incidental rerenders and clears on navigation',
   assert.match(source, /function navigateToPage\([\s\S]*?onboardingCompletionNoticeVisible\s*=\s*false;/);
   const renderSource = source.match(/function render\(\)[\s\S]*?\n\}/)?.[0] || '';
   assert.doesNotMatch(renderSource, /onboardingCompletionNoticeVisible\s*=\s*false/, 'background rerenders must not consume the visible completion notice');
-});
-
-test('onboarding navigation does not open an unrelated blank budget editor', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const handler = source.match(/document\.querySelectorAll\('\[data-onboarding-action\]'\)[\s\S]*?\n  \}\)\);/)?.[0];
-  assert.ok(handler, 'onboarding action handler should be extractable');
-  assert.doesNotMatch(handler, /startBudgetItem/, 'journey navigation should not auto-open the new-item editor');
 });
 
 test('mobile transaction actions use a two-row hierarchy without narrow equal-width buttons', () => {

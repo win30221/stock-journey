@@ -530,7 +530,7 @@ async function syncMarket(options = {}) {
   }
 }
 const BUDGET_SUGGESTIONS = [
-  {category:'HOUSING',name:'房租／房貸與管理費'}, {category:'HEALTHCARE',name:'醫療與健康檢查'}, {category:'INSURANCE_TAX',name:'保險與稅金'}, {category:'REPLACEMENT',name:'手機、電腦與家電汰換'}, {category:'TRANSPORT',name:'交通工具保養與維修'}, {category:'FAMILY_SOCIAL',name:'家庭支援與人情往來'}
+  {category:'FOOD',name:'餐費',frequency:'MONTHLY'}, {category:'HOUSING',name:'房租／房貸與管理費',frequency:'MONTHLY'}, {category:'INSURANCE_TAX',name:'保險與稅金'}, {category:'HEALTHCARE',name:'醫療與健康檢查'}, {category:'REPLACEMENT',name:'手機、電腦與家電汰換'}, {category:'TRANSPORT',name:'交通工具保養與維修'}, {category:'FAMILY_SOCIAL',name:'家庭支援與人情往來'}
 ];
 async function seedBudgetPlan() {
   const now=new Date().toISOString(), plan={ id:'default', name:'我的退休生活預算', currency:'TWD', bufferRateBps:0, selectedTarget:'NEEDS_AND_WANTS', source:'ITEMIZED', completenessReminderDismissedAt:null, createdAt:now, updatedAt:now };
@@ -554,12 +554,25 @@ function budgetItemCard(item, index, total) {
 
 function budgetGoalSettingsPanel(summary=budgetSummary(), plan=budgetPlan()) {
   const bufferRate=Number(plan?.bufferRateBps||0)/100, selectedIdeal=plan?.selectedTarget!=='NEEDS_ONLY';
-  return `<section class="panel budget-goal-settings" aria-labelledby="budget-goal-settings-title"><div class="panel-title"><div><p class="eyebrow">目標口徑</p><h2 id="budget-goal-settings-title">覆蓋率、安全緩衝與通膨</h2><p>設定生活線、安全緩衝與年通膨率，調整退休生活費的計算基準。</p></div></div><div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">${budgetTargetHint(summary)}</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></section>`;
+  const isOpen = document.querySelector('#budgetGoalSettings')?.open;
+  return `<details id="budgetGoalSettings" class="panel budget-goal-settings" ${isOpen ? 'open' : ''}>
+    <summary><span><b>進階設定</b><small>覆蓋率基準、安全緩衝與年通膨率</small></span></summary>
+    <div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">${budgetTargetHint(summary)}</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></details>`;
 }
 function budgetEditor() {
   return renderBudgetEditor({ existing:budgetItems.find(item => item.id === budgetEditId), draft:budgetDraft, asOfMonth:currentYearMonth() });
 }
-function budgetEmptyState() { return `<section class="panel budget-empty"><p class="eyebrow">從日常開始</p><h2>不必先猜每月要多少</h2><p>先填固定支出，再補年度與多年一次的汰換費用；系統會轉成退休月現金流目標。</p><div class="budget-steps"><span>1. 每月固定支出</span><span>2. 年度支出</span><span>3. 多年汰換準備</span></div><button class="primary" id="startBudget">從基本需要開始</button><div class="budget-suggestions"><b>常被漏掉的項目</b>${BUDGET_SUGGESTIONS.map((item,index)=>`<button class="suggestion" data-budget-suggestion="${index}">${item.name}<span>＋</span></button>`).join('')}</div></section>`; }
+function budgetEmptyState() {
+  const shortcut = (item, index) => `<button class="suggestion" type="button" data-budget-suggestion="${index}"><b>${item.name}</b><span aria-hidden="true">＋</span></button>`;
+  return `<section class="panel budget-empty" aria-labelledby="budget-shortcuts-title">
+    <h2 id="budget-shortcuts-title">從最熟悉的一筆開始</h2>
+    <p>選一個常見項目，或用上方按鈕自訂。</p>
+    <div class="budget-suggestions">${BUDGET_SUGGESTIONS.slice(0, 3).map(shortcut).join('')}</div>
+    <details class="budget-more-suggestions"><summary>更多支出項目</summary>
+      <div class="budget-suggestions">${BUDGET_SUGGESTIONS.slice(3).map((item, index) => shortcut(item, index + 3)).join('')}</div>
+    </details>
+  </section>`;
+}
 function stepBannerIcon(kind) {
   return kind === 'success'
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.1V12a8 8 0 1 1-4.7-7.3"/><path d="m9 11 3 3L22 4"/></svg>'
@@ -571,25 +584,35 @@ function contextualStepBanner(currentPage, onboarding = getOnboardingState(), sh
   }
   if (onboarding.isComplete) return '';
   if (currentPage === 'budget') {
-    if (!onboarding.budgetDone) {
-      return `<section class="step-banner" role="region" aria-label="新手引導提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>第 1 步：新增一筆生活費</b><p>從房租、餐費等固定支出開始，系統會換算退休後每月需要準備的金額。</p></div></section>`;
-    }
+    if (!onboarding.budgetDone) return '';
     return `<section class="step-banner" role="region" aria-label="下一步提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>下一步：加入持股資料</b><p>生活費已加入；再匯入券商 CSV 或新增買進交易，就能查看完整分析。</p></div><div class="step-banner-actions"><button class="primary" data-step-action="transactions">前往加入持股 →</button><button class="secondary" data-step-action="overview">返回總覽</button></div></section>`;
   }
   if (currentPage === 'transactions') {
     if (!onboarding.holdingsDone) {
       const budgetHint = !onboarding.budgetDone ? '生活費尚未新增，也可以先完成這一步。' : '完成後即可回到總覽查看分析。';
-      return `<section class="step-banner" role="region" aria-label="新手引導提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>第 2 步：加入持股資料</b><p>匯入券商 CSV，或手動新增一筆買進交易。${budgetHint}</p></div>${!onboarding.budgetDone ? '<div class="step-banner-actions"><button class="secondary" data-step-action="budget">先新增生活費 →</button></div>' : ''}</section>`;
+      return `<section class="step-banner" role="region" aria-label="新手引導提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>第 2 步：加入持股資料</b><p>匯入券商 CSV，或手動新增一筆買進交易。${budgetHint}</p></div>${!onboarding.budgetDone ? '<div class="step-banner-actions"><button class="secondary" data-step-action="budget" data-budget-intent="add">先新增生活費 →</button></div>' : ''}</section>`;
     }
     if (!onboarding.budgetDone) {
-      return `<section class="step-banner" role="region" aria-label="下一步提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>下一步：新增一筆生活費</b><p>持股資料已加入；再設定每月生活費，就能計算生活費覆蓋程度。</p></div><div class="step-banner-actions"><button class="primary" data-step-action="budget">前往新增生活費 →</button><button class="secondary" data-step-action="overview">返回總覽</button></div></section>`;
+      return `<section class="step-banner" role="region" aria-label="下一步提示"><div class="step-banner-icon">${stepBannerIcon('target')}</div><div class="step-banner-content"><b>下一步：新增一筆生活費</b><p>持股資料已加入；再設定每月生活費，就能計算生活費覆蓋程度。</p></div><div class="step-banner-actions"><button class="primary" data-step-action="budget" data-budget-intent="add">前往新增生活費 →</button><button class="secondary" data-step-action="overview">返回總覽</button></div></section>`;
     }
   }
   return '';
 }
-function renderBudgetSummary(summary) {
+function renderBudgetSummary(summary, hasItems = budgetItems.length > 0) {
   const plan = summary.plan;
-  return `<section class="budget-summary-grid"><article><span>基本需要</span><strong>${fmt(summary.needsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.needsAnnual)}</small></article><article><span>品質想要</span><strong>${fmt(summary.wantsAnnual/12)}</strong><small>本月幣值 · 年 ${fmt(summary.wantsAnnual)}</small></article><article><span>安全緩衝</span><strong>${plan?.bufferRateBps/100 || 0}%</strong><small>每月 ${fmt(summary.bufferAnnual/12)}</small></article><article class="budget-total"><span>目前月現金流目標</span><strong>${fmt(summary.targetMonthly)}</strong><small>依各項支出的通膨設定換算</small></article></section>`;
+  const value = amount => hasItems ? fmt(amount) : '—';
+  return `<section class="budget-summary-grid">
+    <div class="budget-total">
+      <h2>退休後每月需要</h2>
+      <strong>${hasItems ? fmt(summary.targetMonthly) : '尚未設定'}</strong>
+      <p>${hasItems ? '依各項支出的通膨設定換算為本月幣值。' : '新增第一筆支出後，這裡會顯示換算後的每月目標。'}</p>
+    </div>
+    <div class="budget-breakdown">
+      <article><span>基本需要</span><strong>${value(summary.needsAnnual / 12)}</strong>${hasItems ? `<small>年 ${fmt(summary.needsAnnual)}</small>` : ''}</article>
+      <article><span>品質想要</span><strong>${value(summary.wantsAnnual / 12)}</strong>${hasItems ? `<small>年 ${fmt(summary.wantsAnnual)}</small>` : ''}</article>
+      <article><span>安全緩衝</span><strong>${value(summary.bufferAnnual / 12)}</strong>${hasItems ? `<small>緩衝率 ${Number(plan?.bufferRateBps || 0) / 100}%</small>` : ''}</article>
+    </div>
+  </section>`;
 }
 function refreshBudgetPreferences() {
   const summary = budgetSummary();
@@ -616,8 +639,15 @@ function livingBudgetPage() {
   const hasItems=budgetItems.length>0;
   const undo=budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
   const listSection=(bucket,title,items)=>{const active=items.filter(item=>item.isActive!==false), monthly=active.reduce((sum,item)=>sum+currentAnnualBudget(item)/12,0), rows=items.map((item,index)=>budgetItemCard(item,index,items.length)).join('') || `<p class="budget-filter-empty">尚未有${title}項目。</p>`;return `<section class="budget-list-section" aria-labelledby="budget-list-${bucket}"><div class="budget-list-section-heading"><div><h3 id="budget-list-${bucket}">${title}</h3><p>${items.length} 項${active.length ? ` · 目前每月 ${fmt(monthly)}` : ''}</p></div><span>${bucket==='NEED'?'必要生活開支':'讓退休生活更有餘裕'}</span></div><div class="budget-items">${rows}</div></section>`;};
-  const list = `<section class="panel budget-list"><div class="panel-title"><div><p class="eyebrow">明細</p><h2>生活支出項目</h2><p>${budgetReorderMode?'使用上下箭頭調整項目順序；完成後點「完成排序」。':'基本需要與品質想要會分開計算；可新增、編輯或調整項目順序。'}</p></div><div class="budget-list-actions"><button class="secondary budget-reorder-button" type="button" data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode?'完成排序':'調整順序'}</button><button class="primary budget-add-button" type="button" id="addBudgetItem" aria-expanded="${budgetEditorOpen}">＋ 新增項目</button></div></div><div class="budget-column-head" aria-hidden="true"><span>層級、分類與項目</span><span>每月需求／年預算</span><span>操作</span></div>${listSection('NEED','基本需要',needs)}${listSection('WANT','品質想要',wants)}</section>`;
-  return `<section class="budget-page ${budgetReorderMode?'is-reordering':''}">${contextualStepBanner('budget')}<section class="budget-hero"><div><p class="eyebrow">退休現金流</p><h2>我的退休生活預算</h2><p>先從最固定的生活支出開始，再逐步補上保險、醫療與耐用品汰換費用。</p></div></section>${undo}${renderBudgetSummary(summary)}${budgetGoalSettingsPanel(summary,plan)}${hasItems ? `${list}${budgetEditorOpen ? budgetEditor() : ''}` : `${budgetEmptyState()}${budgetEditorOpen ? budgetEditor() : ''}`}</section>`;
+  const list = `<section class="panel budget-list"><div class="panel-title"><div><p class="eyebrow">明細</p><h2>生活支出項目</h2><p>${budgetReorderMode?'使用上下箭頭調整項目順序；完成後點「完成排序」。':'基本需要與品質想要會分開計算；可新增、編輯或調整項目順序。'}</p></div><div class="budget-list-actions"><button class="secondary budget-reorder-button" type="button" data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode?'完成排序':'調整順序'}</button></div></div><div class="budget-column-head" aria-hidden="true"><span>層級、分類與項目</span><span>每月需求／年預算</span><span>操作</span></div>${listSection('NEED','基本需要',needs)}${listSection('WANT','品質想要',wants)}</section>`;
+  return `<section class="budget-page ${budgetReorderMode ? 'is-reordering' : ''}">
+    ${undo}
+    ${budgetEditorOpen ? budgetEditor() : ''}
+    ${renderBudgetSummary(summary, hasItems)}
+    ${contextualStepBanner('budget')}
+    ${hasItems ? list : budgetEmptyState()}
+    ${budgetGoalSettingsPanel(summary, plan)}
+  </section>`;
 }
 function navIcon(id) {
   const paths={
@@ -635,23 +665,8 @@ function navIcon(id) {
 function settingsPage() {
   return `<section class="settings-page">${accountSettingsPanel()}<section class="panel setting"><div class="panel-title"><div><p class="eyebrow">股息現金流</p><h2>股息歸屬方式</h2><p>選擇現金流報表採用的月份計算口徑。</p></div></div><label>股息歸屬依據<select id="basis" data-setting-control><option value="PAYMENT_DATE" ${settings.dividendDateBasis==='PAYMENT_DATE'?'selected':''}>依發放日（建議）</option><option value="EX_DIVIDEND_DATE" ${settings.dividendDateBasis==='EX_DIVIDEND_DATE'?'selected':''}>依除息日</option></select><small>會影響股息現金流的月份歸屬。</small></label></section>${chartSettingsPanel()}<section class="two-col settings-two-col"><section class="panel setting"><div class="panel-title"><div><p class="eyebrow">資料備份與維護</p><h2>備份與還原</h2><p>備份包含交易、退休生活預算、試算條件與所有設定。</p></div></div><div class="setting-actions"><button class="secondary" id="backup">匯出 JSON 備份</button><label class="file-label">匯入 JSON 備份<input id="restore" type="file" accept="application/json,.json" aria-label="匯入 JSON 備份" /></label></div></section><section class="panel setting"><div class="panel-title"><div><p class="eyebrow">市場資料</p><h2>快取維護</h2><p>清除後不影響交易與退休生活預算，可隨時重新同步。</p></div></div><button class="danger subtle setting-action" id="clearMarket">清除市場快取</button></section></section><section class="panel setting-danger-zone settings-danger-card"><div><div><p class="eyebrow">危險區</p><h2>清除全部個人資料</h2><p>${cloudUser ? '這會永久刪除目前登入帳號的交易、退休生活預算及試算設定，並清除這台裝置的市場快取。' : '這會永久刪除目前瀏覽器內的交易、退休生活預算、試算設定與市場快取。'}</p></div><button class="danger setting-action" id="clearAll">清除全部個人資料</button></div></section></section>`;
 }
-function navBadge(id, onboarding = getOnboardingState()) {
-  if (onboarding.isComplete) return '';
-  if (id === 'budget') {
-    return !onboarding.budgetDone
-      ? '<span class="nav-badge pending" aria-label="待設定">待設定</span>'
-      : '<span class="nav-badge done" aria-label="已設定">✓</span>';
-  }
-  if (id === 'transactions') {
-    return !onboarding.holdingsDone
-      ? '<span class="nav-badge pending" aria-label="待匯入">待匯入</span>'
-      : '<span class="nav-badge done" aria-label="已匯入">✓</span>';
-  }
-  return '';
-}
 function facebookCommunityCard(placement) {
   return `<section class="facebook-community facebook-community--${placement}" aria-label="Facebook 社群">
-    <div class="facebook-community-copy"><b>一起走存股這條路</b><p>追蹤更新・交流想法</p></div>
     <a class="facebook-community-link" href="https://www.facebook.com/profile.php?id=61593829663446" target="_blank" rel="noopener noreferrer" aria-label="FB 粉絲頁（另開分頁）">
       <svg class="facebook-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073c0 6.025 4.388 11.02 10.125 11.927v-8.437H7.078v-3.49h3.047v-2.66c0-3.026 1.792-4.697 4.533-4.697 1.312 0 2.686.235 2.686.235v2.971h-1.513c-1.491 0-1.956.931-1.956 1.887v2.264h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.098 24 12.073z"/></svg>
       <span>FB 粉絲頁</span>
@@ -669,8 +684,7 @@ function render() {
   accountMenuCleanup = null;
   document.body?.classList.remove('mobile-nav-open');
   const m = page === 'overview' ? metrics() : null;
-  const onboarding = getOnboardingState();
-  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span>${navBadge(id, onboarding)}</button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}</main></div>${transactionModal()}${aiImportGuide()}`;
+  root.innerHTML = `<div class="shell"><aside><div class="sidebar-heading"><a class="brand" href="#overview"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 18 5M9 5h9v9"/></svg></span><b>存股退休</b><em>STOCK JOURNEY</em></a><button class="mobile-menu-toggle" type="button" aria-label="開啟菜單" aria-controls="mobileNavigationPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div><div class="mobile-nav-panel" id="mobileNavigationPanel"><div class="mobile-nav-heading"><div><b>頁面導覽</b><span>目前：${PAGE_LABELS[page]}</span></div><button class="mobile-nav-close" type="button" aria-label="關閉菜單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><nav aria-label="主要導覽">${Object.entries(PAGE_LABELS).map(([id,name])=>`${id==='stock-comparison'?'<p class="nav-section-label">額外工具</p>':''}<button data-page="${id}" class="${page===id?'active':''}" ${page===id?'aria-current="page"':''}><i>${navIcon(id)}</i><span>${name}</span></button>`).join('')}</nav>${facebookCommunityCard('sidebar')}<div class="privacy"><span aria-hidden="true"></span><b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定</a></div></div><button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button></aside><main id="main-content" tabindex="-1">${header()}${page === 'budget' ? '' : facebookCommunityCard('mobile')}${splitDataNotice()}${page === 'overview' ? blueDashboardOverview(m) : page === 'budget' ? livingBudgetPage() : page === 'retirement-calculator' ? retirementCalculatorPage() : page === 'transactions' ? transactionsPage() : page === 'stock-comparison' ? comparisonPage.render() : page === 'market-data' ? marketDataPage() : page === 'settings' ? settingsPage() : dividendsPage()}${page === 'budget' ? facebookCommunityCard('mobile') : ''}</main></div>${transactionModal()}${aiImportGuide()}`;
   formDrafts.bind(document.querySelector('#budgetItemForm'), budgetEditId);
   formDrafts.bind(document.querySelector('#transactionForm'), transactionEditId);
   bind();
@@ -755,9 +769,12 @@ function splitEventDetails(stock) {
 function header() {
   if (page === 'stock-comparison') return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">額外工具</p><h1>股票比較</h1><p>同一段時間，從同一個起點看表現。</p></div><div class="header-actions">${accountControls()}</div></header>`;
   const marketSummary=marketSyncSummary();
-  const subtitle=page==='stock-comparison' ? '選擇股票與日期，比較分割調整後的累積漲跌幅或含息總報酬。' : page==='budget' ? '從生活支出建立退休月現金流目標。' : page==='retirement-calculator' ? '結合持股、生活預算與投入計畫，推算退休時間。' : page==='transactions' ? '管理交易紀錄，系統會自動計算持股與成本。' : page==='settings' ? (cloudUser?'顯示方式與雲端帳號資料管理。':'顯示方式與本機資料管理。') : `市場資料：${marketHeaderLabel(marketSummary)}`;
-  const action=accountControls();
-  return `<header class="${cloudUser?'has-account':''}"><div><p class="eyebrow">存股退休</p><h1>${PAGE_LABELS[page]}</h1><p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(subtitle)}</p></div><div class="header-actions">${action}</div></header>`;
+  const subtitle=page==='stock-comparison' ? '選擇股票與日期，比較分割調整後的累積漲跌幅或含息總報酬。' : page==='budget' ? (budgetItems.length ? '管理生活支出，掌握退休後每月需要多少。' : '先記下一筆日常支出，開始建立退休生活費目標。') : page==='retirement-calculator' ? '結合持股、生活預算與投入計畫，推算退休時間。' : page==='transactions' ? '管理交易紀錄，系統會自動計算持股與成本。' : page==='settings' ? (cloudUser?'顯示方式與雲端帳號資料管理。':'顯示方式與本機資料管理。') : `市場資料：${marketHeaderLabel(marketSummary)}`;
+  const budgetAction = page === 'budget'
+    ? `<button class="primary budget-add-button" type="button" id="startBudget" aria-expanded="${budgetEditorOpen}">＋ 新增一筆生活費</button>`
+    : '';
+  const action = budgetAction + accountControls();
+  return `<header class="${cloudUser ? 'has-account' : ''}${budgetAction ? ' budget-page-header' : ''}"><div><p class="eyebrow">存股退休</p><h1>${PAGE_LABELS[page]}</h1><p class="market-as-of" role="status" aria-live="polite" aria-atomic="true">${escapeHtml(subtitle)}</p></div><div class="header-actions">${action}</div></header>`;
 }
 function getOnboardingState(items = budgetItems, txs = transactions) {
   const budgetDone = items.some(item => item.isActive !== false && Number(item.occurrenceAmount) > 0);
@@ -773,7 +790,7 @@ function overviewJourneyCard(onboarding = getOnboardingState()) {
   const step1Done = onboarding.budgetDone;
   const step2Done = onboarding.holdingsDone;
   const step2ButtonClass = step2Done || !step1Done ? 'secondary' : 'primary';
-  return `<section class="journey-card" aria-labelledby="journey-title"><div class="journey-header"><div><p class="eyebrow">新手開始</p><h2 id="journey-title">先完成 2 件事</h2><p>新增每月生活費並加入持股資料，就能看到股息可支付幾成退休生活費。</p></div><div class="journey-progress-wrap"><span class="journey-status">已完成 ${onboarding.completedCount}／${onboarding.totalSteps}</span><div class="journey-progress" role="progressbar" aria-label="新手設定進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${onboarding.progressPercent}"><i style="width:${onboarding.progressPercent}%"></i></div></div></div><div class="journey-tasks"><article class="journey-task ${step1Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step1Done ? '✓' : '1'}</div><div class="journey-task-body"><b>新增一筆生活費</b><p>從房租或餐費開始，換算退休後每月需要多少錢。</p></div><button class="${step1Done ? 'secondary' : 'primary'}" data-onboarding-action="budget">${step1Done ? '查看預算明細' : '前往新增生活費 →'}</button></article><article class="journey-task ${step2Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step2Done ? '✓' : '2'}</div><div class="journey-task-body"><b>加入持股資料</b><p>匯入券商 CSV，或手動新增一筆買進交易。</p></div><button class="${step2ButtonClass}" data-onboarding-action="transactions">${step2Done ? '管理交易紀錄' : '加入持股 →'}</button></article></div></section>`;
+  return `<section class="journey-card" aria-labelledby="journey-title"><div class="journey-header"><div><p class="eyebrow">新手開始</p><h2 id="journey-title">先完成 2 件事</h2><p>新增每月生活費並加入持股資料，就能看到股息可支付幾成退休生活費。</p></div><div class="journey-progress-wrap"><span class="journey-status">已完成 ${onboarding.completedCount}／${onboarding.totalSteps}</span><div class="journey-progress" role="progressbar" aria-label="新手設定進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${onboarding.progressPercent}"><i style="width:${onboarding.progressPercent}%"></i></div></div></div><div class="journey-tasks"><article class="journey-task ${step1Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step1Done ? '✓' : '1'}</div><div class="journey-task-body"><b>新增一筆生活費</b><p>從房租或餐費開始，換算退休後每月需要多少錢。</p></div><button class="${step1Done ? 'secondary' : 'primary'}" data-onboarding-action="budget"${step1Done ? '' : ' data-budget-intent="add"'}>${step1Done ? '查看預算明細' : '前往新增生活費 →'}</button></article><article class="journey-task ${step2Done ? 'is-done' : ''}"><div class="journey-task-badge" aria-hidden="true">${step2Done ? '✓' : '2'}</div><div class="journey-task-body"><b>加入持股資料</b><p>匯入券商 CSV，或手動新增一筆買進交易。</p></div><button class="${step2ButtonClass}" data-onboarding-action="transactions">${step2Done ? '管理交易紀錄' : '加入持股 →'}</button></article></div></section>`;
 }
 function onboardingPreview() {
   return `<section class="onboarding-preview" aria-labelledby="onboarding-preview-title"><div><p class="eyebrow">完成設定後</p><h2 id="onboarding-preview-title">一眼看懂退休準備進度</h2><p>先加入第一筆資料，總覽就會開始呈現真正與你有關的數字。</p></div><div class="onboarding-preview-items"><article><b>生活費覆蓋程度</b><span>股息可支付幾成退休生活費</span></article><article><b>持股成本與市值</b><span>掌握目前投入與資產變化</span></article><article><b>資產成長軌跡</b><span>查看長期累積的變化趨勢</span></article></div></section>`;
@@ -1348,7 +1365,12 @@ function setBudgetBuffer(rate) {
   return saveBudgetPreference({ bufferRateBps:Math.round(value * 100) });
 }
 function setBudgetTargetMode(mode) { return saveBudgetPreference({ selectedTarget:mode }); }
-function focusBudgetEditor() { requestAnimationFrame(()=>document.querySelector('#budgetName')?.focus()); }
+function focusBudgetEditor() {
+  requestAnimationFrame(() => {
+    document.querySelector('.budget-editor')?.scrollIntoView?.({ block:'start' });
+    document.querySelector('#budgetName')?.focus({ preventScroll:true });
+  });
+}
 async function openBudgetEditor(draft = null, id = null) {
   if (budgetInflationSaving || dataMaintenance) return;
   const revision = dataRevision;
@@ -1364,8 +1386,18 @@ async function openBudgetEditor(draft = null, id = null) {
   render();
   focusBudgetEditor();
 }
-function closeBudgetEditor() { formDrafts.discard('budgetItemForm'); budgetEditId=null; budgetDraft=null; budgetEditorOpen=false; render(); }
-function addBudgetSuggestion(index) { const suggestion=BUDGET_SUGGESTIONS[index];if(!suggestion)return;openBudgetEditor({bucket:'NEED',category:suggestion.category,name:suggestion.name,calculationMode:suggestion.category==='REPLACEMENT'?'REPLACEMENT':'RECURRING',occurrenceAmount:'',frequency:'ANNUAL',intervalCount:'1',replacementCycleYears:'4',amountBaseMonth:currentYearMonth(),note:''}); }
+function closeBudgetEditor() {
+  const editedId = budgetEditId;
+  formDrafts.discard('budgetItemForm');
+  budgetEditId = null;
+  budgetDraft = null;
+  budgetEditorOpen = false;
+  render();
+  const previous = editedId && [...document.querySelectorAll('[data-budget-edit]')]
+    .find(button => button.dataset.budgetEdit === editedId);
+  (previous || document.querySelector('#startBudget'))?.focus();
+}
+function addBudgetSuggestion(index) { const suggestion=BUDGET_SUGGESTIONS[index];if(!suggestion)return;openBudgetEditor({bucket:'NEED',category:suggestion.category,name:suggestion.name,calculationMode:suggestion.category==='REPLACEMENT'?'REPLACEMENT':'RECURRING',occurrenceAmount:'',frequency:suggestion.frequency || 'ANNUAL',intervalCount:'1',replacementCycleYears:'4',amountBaseMonth:currentYearMonth(),note:''}); }
 async function deleteBudgetItem(id) {
   const item = budgetItems.find(row => row.id === id);
   if (!item || !await confirmDestructive({
@@ -1419,7 +1451,14 @@ async function restoreDeletedTransactions() {
   await load();
   toast(rows.length === 1 ? '已復原交易紀錄' : `已復原 ${money.format(rows.length)} 筆交易紀錄`);
 }
-function startBudgetItem() { openBudgetEditor(); }
+function startBudgetItem() {
+  if (budgetEditorOpen && !budgetEditId) return focusBudgetEditor();
+  return openBudgetEditor();
+}
+function openBudgetFromNavigation(button) {
+  navigateToPage('budget');
+  if (button.dataset.budgetIntent === 'add') return startBudgetItem();
+}
 function bindBudgetPage() {
   const inflationInput = document.querySelector('#budgetInflationRate');
   inflationInput?.addEventListener('change',uiAction(event=>setBudgetInflationRate(event.currentTarget),'無法儲存年通膨率'));
@@ -1428,7 +1467,6 @@ function bindBudgetPage() {
   });
   document.querySelector('#budgetAdjustForInflation')?.addEventListener('change',updateBudgetPreview);
   document.querySelector('#startBudget')?.addEventListener('click',startBudgetItem);
-  document.querySelector('#addBudgetItem')?.addEventListener('click',()=>openBudgetEditor());
   document.querySelector('[data-budget-reorder]')?.addEventListener('click',()=>{
     budgetReorderMode=!budgetReorderMode;
     render();
@@ -1599,13 +1637,14 @@ function bind() {
   document.querySelector('.brand')?.addEventListener('click', event => { event.preventDefault(); navigateToPage('overview'); });
   document.querySelectorAll('[data-onboarding-action]').forEach(button => button.addEventListener('click', () => {
     if (button.dataset.onboardingAction === 'budget') {
-      navigateToPage('budget');
+      openBudgetFromNavigation(button);
     } else {
       navigateToPage('transactions');
     }
   }));
   document.querySelectorAll('[data-step-action]').forEach(button => button.addEventListener('click', () => {
-    navigateToPage(button.dataset.stepAction);
+    if (button.dataset.stepAction === 'budget') openBudgetFromNavigation(button);
+    else navigateToPage(button.dataset.stepAction);
   }));
   if (page === 'budget') bindBudgetPage();
   if (page === 'retirement-calculator') bindRetirementCalculator();
