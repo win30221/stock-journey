@@ -28,7 +28,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, GOOGLE_SITE_VERIFICATION:'public-Token_123', NODE_PATH:path.join(projectRoot, 'node_modules') } });
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
-    '404.html', 'app.bundle.js', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
+    '404.html', 'app.bundle.js', 'google5424173f950aaadf.html', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
     'my-stock-transactions.csv', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css',
   ]);
   assert.equal(fs.readFileSync(path.join(output, 'app.bundle.js'), 'utf8'), buildBundle());
@@ -37,6 +37,8 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   }
   assert.match(fs.readFileSync(path.join(output, 'index.html'), 'utf8'), /name="stock-journey-storage" content="cloud"/);
   const read = file => fs.readFileSync(path.join(output, file), 'utf8');
+  const verificationFile = 'google5424173f950aaadf.html';
+  assert.equal(read(verificationFile), `google-site-verification: ${verificationFile}`);
   const home = read('index.html');
   const site = 'https://stock-journey.pages.dev/';
   assert.ok(home.includes(`<link rel="canonical" href="${site}"`));

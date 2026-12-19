@@ -23,7 +23,7 @@ function cloudHomepage() {
 // Only the homepage is public. Dashboard hashes and account APIs are not sitemap URLs.
 function publicAssets() {
   const assets = new Map();
-  for (const file of ['404.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
+  for (const file of ['404.html', 'google5424173f950aaadf.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
     assets.set(file, fs.readFileSync(path.join(publicRoot, file)));
   }
   assets.set('robots.txt', `User-agent: *
