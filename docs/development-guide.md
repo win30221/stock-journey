@@ -4,6 +4,8 @@
 
 ## 現在的架構
 
+Cloudflare 使用 `frontend/public/index.html` 作為首頁範本。公開介紹、登入容器和舊版備份入口在同一個 `#root`，未登入時保留靜態文字，登入並載入個人資料後由 dashboard 接管。首頁導覽用按鈕捲動以保留原有 hash 書籤。公開樣式限於 `.home`。GitHub Pages 與直接開檔仍以 `frontend/index.html` 啟動原本的本機流程。兩種建置的明確發布清單見 `scripts/build-pages.cjs`。
+
 本分支 main 是 Google 登入與 D1 連線版，前端仍是原生 JavaScript，沒有 React／Next.js 執行環境。Pages 發布版先確認 session，再注入雲端 repository；本機 HTML 保留本機模式。使用者開啟 `frontend/index.html`，載入由來源模組產生的 `frontend/app.bundle.js`；資料透過瀏覽器 repository 存在 IndexedDB 或本機儲存。
 
 ```mermaid

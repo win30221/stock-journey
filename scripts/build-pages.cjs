@@ -6,7 +6,41 @@ const { buildBundle } = require('./build-static.cjs');
 const projectRoot = path.resolve(__dirname, '..');
 const frontendRoot = path.join(projectRoot, 'frontend');
 
-// Publish runtime assets and the sample linked by the UI, never the whole repository.
+const publicRoot = path.join(frontendRoot, 'public');
+const site = 'https://stock-journey.pages.dev/';
+
+function cloudHomepage() {
+  const token = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+  if (token && !/^[a-zA-Z0-9_-]+$/.test(token)) {
+    throw Error('GOOGLE_SITE_VERIFICATION 請只填 HTML 標記中的 content 驗證碼');
+  }
+  const verification = token ? `<meta name="google-site-verification" content="${token}" />` : '';
+  return fs.readFileSync(path.join(publicRoot, 'index.html'), 'utf8')
+    .replaceAll('{{site}}', site)
+    .replace('<!-- search-console -->', verification);
+}
+
+// Only the homepage is public. Dashboard hashes and account APIs are not sitemap URLs.
+function publicAssets() {
+  const assets = new Map();
+  for (const file of ['404.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
+    assets.set(file, fs.readFileSync(path.join(publicRoot, file)));
+  }
+  assets.set('robots.txt', `User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: ${site}sitemap.xml
+`);
+  assets.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${site}</loc></url>
+</urlset>
+`);
+  return assets;
+}
+
+// Publish only explicitly listed files, never the whole repository.
 function buildPages({ cloud = true } = {}) {
   const outputDirectory = path.join(projectRoot, cloud ? 'dist' : 'dist-local');
   if (cloud && process.env.CF_PAGES_BRANCH && process.env.CF_PAGES_BRANCH !== 'main') {
@@ -14,18 +48,18 @@ function buildPages({ cloud = true } = {}) {
   }
   const bundle = buildBundle();
   const styles = fs.readFileSync(path.join(frontendRoot, 'styles.css'));
-  const versions = new Map([['styles.css', styles], ['app.bundle.js', bundle]]);
-  let html = fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8');
-  for (const [name, content] of versions) {
+  const assets = cloud ? publicAssets() : new Map();
+  let html = cloud ? cloudHomepage() : fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
+    .replace('<head>', '<head>\n    <meta name="robots" content="noindex" />');
+  assets.set('styles.css', styles);
+  assets.set('app.bundle.js', bundle);
+  for (const [name, content] of assets) {
+    if (!html.includes(`"./${name}"`)) continue;
     const version = createHash('sha256').update(content).digest('hex').slice(0, 16);
-    html = html.replace(`"./${name}"`, `"./${name}?v=${version}"`);
+    html = html.replaceAll(`"./${name}"`, `"./${name}?v=${version}"`);
   }
-  const assets = new Map([
-    ['index.html', cloud ? html.replace('<head>', '<head>\n    <meta name="stock-journey-storage" content="cloud" />') : html],
-    ['styles.css', styles],
-    ['my-stock-transactions.csv', fs.readFileSync(path.join(frontendRoot, 'my-stock-transactions.csv'))],
-    ['app.bundle.js', bundle],
-  ]);
+  assets.set('index.html', html);
+  assets.set('my-stock-transactions.csv', fs.readFileSync(path.join(frontendRoot, 'my-stock-transactions.csv')));
 
   fs.rmSync(outputDirectory, { recursive: true, force: true });
   fs.mkdirSync(outputDirectory, { recursive: true });

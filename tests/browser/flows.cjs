@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
 
 const root = path.resolve(__dirname, '../..');
-const types = { 'index.html':'text/html', 'app.bundle.js':'application/javascript', 'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv' };
+const types = { 'home.css':'text/css', 'mark.svg':'image/svg+xml', 'journey.svg':'image/svg+xml', 'index.html':'text/html', 'app.bundle.js':'application/javascript', 'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv' };
 let browser, server, origin;
 
 before(async () => {
@@ -403,4 +403,89 @@ test('a failed account backup can be downloaded on retry and clearing requires a
   await accept.click();
   await page.getByText('帳號個人資料已清除', {exact:true}).waitFor();
   assert.equal(clearRequests, 2);
+});
+
+test('public SEO content is readable before JavaScript runs', async t => {
+  const page = await browser.newPage({ javaScriptEnabled:false });
+  t.after(() => page.context().close());
+  await page.goto(origin+'/dist/');
+  assert.match(await page.title(), /存股退休.*退休金試算/);
+  assert.match(await page.locator('h1').innerText(), /我幾歲能退休/);
+  assert.match(await page.locator('#features').innerText(), /股息現金流/);
+  assert.match(await page.locator('meta[name="description"]').getAttribute('content'), /生活費/);
+  assert.equal(await page.locator('.shell').count(), 0);
+});
+
+test('visitors can read, migrate, sign in to a bookmarked route, and sign out', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = { settings:[createDefaultSettings()], transactions:[], budgetItems:[],
+    budgetPlans:[{id:'default', selectedTarget:'NEEDS_ONLY', bufferRateBps:0}] };
+  let authenticated = false;
+  const reads = [];
+  await page.route('**/api/session', route => route.fulfill({status:401, json:{error:'login'}}));
+  await page.route('**/api/config', route => route.fulfill({json:{clientId:'test', nonce:'test'}}));
+  await page.route('https://accounts.google.com/gsi/client', route => route.fulfill({
+    contentType:'application/javascript',
+    body:`window.google = {accounts:{id:{
+      initialize(options) { this.login = options.callback; },
+      renderButton(target) {
+        const signIn = document.createElement('button');
+        signIn.textContent = 'Google';
+        signIn.onclick = () => this.login({credential:'test'});
+        target.append(signIn);
+      }
+    }}};`,
+  }));
+  await page.route('**/api/login', route => {
+    authenticated = true;
+    return route.fulfill({json:{user:{id:'demo', name:'測試帳號'}}});
+  });
+  await page.route('**/api/data', route => {
+    reads.push(authenticated);
+    return route.fulfill({json:{revision:1,data}});
+  });
+  await page.route('**/api/logout', route => {
+    authenticated = false;
+    return route.fulfill({json:{}});
+  });
+
+  const bookmark = origin+'/dist/#budget';
+  await page.goto(bookmark);
+  const login = page.locator('#googleSignIn button');
+  await login.waitFor();
+  for (const width of [320, 390, 768, 1360]) {
+    await page.setViewportSize({width, height:844});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await page.locator('[data-scroll="questions"]').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'questions');
+  await page.locator('[data-scroll="migration"]').click();
+  const download = page.waitForEvent('download');
+  await page.locator('#localBackup').click();
+  assert.match((await download).suggestedFilename(), /^stock-local-backup/);
+  assert.equal(page.url(), bookmark);
+  assert.deepEqual(reads, []);
+  await login.click();
+  await page.locator('.shell').waitFor();
+  assert.equal(await page.locator('h1').innerText(), '退休生活預算');
+  assert.equal(await page.locator('.home').count(), 0);
+  assert.equal(page.url(), bookmark);
+  assert.deepEqual(reads, [true]);
+  await page.locator('#accountToggle').click();
+  await page.locator('#accountLogout').click();
+  await login.waitFor();
+  assert.equal(authenticated, false);
+  assert.equal(await page.locator('.shell').count(), 0);
+  assert.equal(page.url(), bookmark);
+});
+
+test('cloud errors leave the public homepage available with a retry', async t => {
+  const page = await newPage(t);
+  await page.route('**/api/session', route => route.fulfill({status:503,json:{error:'稍後再試'}}));
+  await page.goto(origin+'/dist/');
+  await page.locator('#retryLogin').waitFor();
+  assert.equal(await page.locator('#loginStatus').innerText(), '稍後再試');
+  assert.equal(await page.locator('#features').isVisible(), true);
+  assert.equal(await page.locator('.shell').count(), 0);
 });

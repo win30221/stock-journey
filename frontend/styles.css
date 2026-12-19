@@ -1738,17 +1738,6 @@ header.has-account > div:first-child { min-width: 0; }
 .account-links a, .account-links button { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 10px 12px; color: var(--ink); background: transparent; border: 0; border-radius: 8px; font-size: .875rem; text-align: left; text-decoration: none; }
 .account-links a:hover, .account-links button:hover { background: var(--blue-soft); }
 .account-settings p { overflow-wrap: anywhere; }
-.local-data-migration { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
-.local-data-migration summary { width: fit-content; padding: 8px 0; color: var(--muted); font-size: .875rem; cursor: pointer; }
-.local-data-migration p { margin: 10px 0; color: var(--muted); font-size: .8125rem; line-height: 1.7; }
-.cloud-login { width: calc(100% - 32px); max-width: 520px; margin: 8vh auto; padding: 32px; }
-.cloud-login h1 { margin: 0 0 12px; font-size: 2rem; }
-.cloud-login p { line-height: 1.7; }
-.cloud-login-intro { margin-bottom: 20px; color: var(--muted); }
-.cloud-login #loginStatus { margin: 12px 0; font-size: .875rem; }
-.cloud-login #loginStatus[role="alert"] { color: var(--red); }
-#googleSignIn { min-height: 44px; margin: 18px 0 12px; }
-.cloud-login-note { color: var(--subtle); font-size: .8125rem; }
 .operation-error a { display: inline-flex; margin: 8px; }
 @media (max-width: 800px) {
   header.has-account { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
@@ -1756,7 +1745,6 @@ header.has-account > div:first-child { min-width: 0; }
   .account-toggle { justify-content: center; min-width: 44px; padding: 5px; }
   .account-short-name, .account-chevron { display: none; }
   .account-save-state { max-width: 96px; font-size: .6875rem; text-align: right; }
-  .cloud-login { margin: 5vh auto; padding: 24px; }
 }
 
 /* Shared retirement inflation rate and per-item opt-out. */

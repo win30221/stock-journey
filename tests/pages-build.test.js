@@ -17,27 +17,49 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(projectRoot, file), target);
   }
+  fs.cpSync(path.join(projectRoot, 'frontend/public'), path.join(fixture, 'frontend/public'), { recursive:true });
+  fs.writeFileSync(path.join(fixture, 'frontend/public/private.csv'), 'not for publication');
   fs.writeFileSync(path.join(fixture, 'private.csv'), 'personal transactions');
   fs.writeFileSync(path.join(fixture, 'app.bundle.js'), 'stale bundle');
   const output = path.join(fixture, 'dist');
   fs.mkdirSync(output);
   fs.writeFileSync(path.join(output, 'private.csv'), 'stale personal file');
 
-  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, NODE_PATH:path.join(projectRoot, 'node_modules') } });
+  execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, GOOGLE_SITE_VERIFICATION:'public-Token_123', NODE_PATH:path.join(projectRoot, 'node_modules') } });
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
-    'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css',
+    '404.html', 'app.bundle.js', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
+    'my-stock-transactions.csv', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css',
   ]);
   assert.equal(fs.readFileSync(path.join(output, 'app.bundle.js'), 'utf8'), buildBundle());
   for (const file of ['styles.css', 'my-stock-transactions.csv']) {
     assert.deepEqual(fs.readFileSync(path.join(output, file)), fs.readFileSync(path.join(projectRoot, 'frontend', file)));
   }
   assert.match(fs.readFileSync(path.join(output, 'index.html'), 'utf8'), /name="stock-journey-storage" content="cloud"/);
+  const read = file => fs.readFileSync(path.join(output, file), 'utf8');
+  const home = read('index.html');
+  const site = 'https://stock-journey.pages.dev/';
+  assert.ok(home.includes(`<link rel="canonical" href="${site}"`));
+  assert.ok(home.includes(`property="og:image" content="${site}share.png"`));
+  assert.match(home, /name="google-site-verification" content="public-Token_123"/);
+  assert.doesNotMatch(home, /noindex|{{site}}/);
+  const schema = JSON.parse(home.match(/<script type="application\/ld\+json">([^<]+)</)[1]);
+  assert.equal(schema.url, site);
+  assert.equal(schema['@type'], 'WebSite');
+  assert.ok(read('robots.txt').includes(`Sitemap: ${site}sitemap.xml`));
+  assert.match(read('robots.txt'), /Disallow: \/api\//);
+  assert.deepEqual([...read('sitemap.xml').matchAll(/<loc>(.*?)<\/loc>/g)].map(match => match[1]), [site]);
+  assert.match(read('404.html'), /name="robots" content="noindex"/);
   const localOutput = path.join(fixture, 'dist-local');
   execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs'), '--local'], {
     env:{ ...process.env, CF_PAGES_BRANCH:'test-pr', NODE_PATH:path.join(projectRoot, 'node_modules') },
   });
-  assert.deepEqual(fs.readdirSync(localOutput).sort(), fs.readdirSync(output).sort());
+  assert.deepEqual(fs.readdirSync(localOutput).sort(), [
+    'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css',
+  ]);
+  const local = fs.readFileSync(path.join(localOutput, 'index.html'), 'utf8');
+  assert.match(local, /name="robots" content="noindex"/);
+  assert.doesNotMatch(local, /google-site-verification|googleSignIn|rel="canonical"/);
   for (const dir of [output, localOutput]) {
     const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
     assert.equal(html.includes('name="stock-journey-storage"'), dir === output);
