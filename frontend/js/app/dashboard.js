@@ -1531,6 +1531,8 @@ function bindRetirementCalculator() {
   addProjectionMethodInfo(form);
   form.querySelector('#adjustBudgetInflation')?.addEventListener('click', () => {
     navigateToPage('budget');
+    const advanced = document.querySelector('#budgetGoalSettings');
+    if (advanced) advanced.open = true;
     const input = document.querySelector('#budgetInflationRate');
     const target = input?.disabled ? input.closest('.budget-inflation-setting') : input;
     target?.scrollIntoView({ block:'center' });

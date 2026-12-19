@@ -34,6 +34,10 @@ flowchart TD
 | `frontend/styles.css` | 目前樣式與設計 token | 先保留視覺結果，再按元件範圍整理 |
 | `scripts/build-static.cjs`、`frontend/app.bundle.js` | 支援本機 HTML 的建置 | 正式切換交付方式後交由 Next.js 建置取代 |
 
+## 介面樣式
+
+八個主頁沿用同一組藍白樣式。共用畫布、面板、控制項圓角與間距定義在 `frontend/styles.css` 的 token；一般面板優先用 `.panel` 與 `.panel-title`，頁首使用共用 `header()`。重要結果可以沿用退休生活預算的實色左側線與主數字，不另加漸層或發光。狀態與圖表的顏色保留原有語意。手機版社群入口在側欄選單，不搶占頁首。
+
 ## 已建立的核心介面
 
 ### 設定

@@ -54,6 +54,47 @@ async function exportBackup(page) {
   return JSON.parse(await fs.readFile(await download.path(), 'utf8'));
 }
 
+test('eight routes share the page shell and keep mobile navigation and content within the viewport', async t => {
+  const page = await newPage(t);
+  const routes = {
+    overview:'投資總覽', budget:'退休生活預算', transactions:'持股與交易',
+    'retirement-calculator':'退休試算', dividends:'股息現金流', 'market-data':'市場資料',
+    'stock-comparison':'股票比較', settings:'設定',
+  };
+  await page.goto(origin+'/dist-local/#overview');
+  for (const width of [1360, 390, 320]) {
+    await page.setViewportSize({width, height:844});
+    for (const [route, title] of Object.entries(routes)) {
+      await page.evaluate(route => { location.hash = route; }, route);
+      const heading = page.getByRole('heading', { name:title, level:1, exact:true });
+      await heading.waitFor();
+      assert.equal(await page.locator('main > header h1').count(), 1);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route+' at '+width);
+      const eyebrow = page.locator('main > header .eyebrow');
+      if (await eyebrow.count()) assert.equal(await eyebrow.isVisible(), false);
+    }
+  }
+  const community = page.getByRole('link',{ name:/FB 粉絲頁/ });
+  assert.equal(await community.count(), 0);
+  await page.getByRole('button',{ name:'開啟菜單' }).click();
+  assert.ok(await community.isVisible());
+  await page.locator('.mobile-nav-close').press('Escape');
+  await community.waitFor({state:'hidden'});
+  assert.equal(await community.count(), 0);
+});
+
+test('the retirement projection shortcut opens and focuses budget inflation settings', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#retirement-calculator');
+  await page.locator('.projection-assumptions > summary').click();
+  await page.locator('#adjustBudgetInflation').click();
+  const inflation = page.locator('#budgetInflationRate');
+  await inflation.waitFor();
+  assert.equal(new URL(page.url()).hash, '#budget');
+  assert.equal(await page.locator('#budgetGoalSettings').getAttribute('open'), '');
+  assert.ok(await inflation.evaluate(node => document.activeElement === node));
+});
+
 test('budget onboarding opens the form directly and renders a useful blank state at desktop and phone widths', async t => {
   const page = await newPage(t);
   for (const width of [1360, 390]) {
