@@ -1,0 +1,200 @@
+/* Shared palette and dimensions. The resolved scheme also drives native controls and embedded SVGs. */
+:root {
+  color-scheme: light;
+  --canvas: #f5f8fc;
+  --card: #fff;
+  --ink: #102c50;
+  --body-text: #364f70;
+  --muted: #506581;
+  --subtle: #5c6e86;
+  --line: #dce5f1;
+  --control-line: #b7c9e0;
+  --blue: #205ce0;
+  --blue-strong: #164abf;
+  --blue-soft: #edf5ff;
+  --blue-wash: #f7faff;
+  --highlight: #dbeafe;
+  --sky: #c5e5ff;
+  --mist: #f4f9ff;
+  --on-blue: #fff;
+  --red: #bd2929;
+  --red-soft: #fff2f2;
+  --red-line: #f5caca;
+  --success: #107440;
+  --success-soft: #ebfbf3;
+  --success-line: #b8e6cb;
+  --gold: #86580a;
+  --gold-soft: #fff6dc;
+  --gold-line: #ead28d;
+  --orange: #b45309;
+  --trend-price: #087e9b;
+  --purple: #7945cc;
+  --pink: #be185d;
+  --chart-fill: #508dff;
+  --overlay: #172a4a;
+  --heat: 37, 99, 235;
+  --shadow: 0 4px 16px rgb(16 44 80 / 4%);
+  --radius: 15px;
+  --control-radius: 10px;
+  --panel-padding: 24px;
+  --page-gap: 18px;
+  --ui-size: .875rem;
+  background: var(--canvas);
+  color: var(--ink);
+  accent-color: var(--blue);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0c1625;
+  --card: #15243a;
+  --ink: #ecf3ff;
+  --body-text: #ceddf1;
+  --muted: #b0c3dd;
+  --subtle: #9eb4d0;
+  --line: #304561;
+  --control-line: #496585;
+  --blue: #8cbaff;
+  --blue-strong: #acd0ff;
+  --blue-soft: #203c60;
+  --blue-wash: #192e49;
+  --highlight: #294b74;
+  --sky: #101e3a;
+  --mist: #101e32;
+  --on-blue: #0a1c35;
+  --red: #ff9898;
+  --red-soft: #402433;
+  --red-line: #74404e;
+  --success: #65dfac;
+  --success-soft: #123a36;
+  --success-line: #276255;
+  --gold: #ffd788;
+  --gold-soft: #3c3224;
+  --gold-line: #725835;
+  --orange: #ffb364;
+  --trend-price: #54d7e6;
+  --purple: #c4a3ff;
+  --pink: #ff95c2;
+  --chart-fill: #79aeff;
+  --overlay: #233c5e;
+  --heat: 35, 90, 185;
+  --shadow: 0 4px 16px rgb(0 7 20 / 14%);
+}
+
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+a { color: var(--blue); }
+
+.primary, .secondary, .danger {
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  font-size: var(--ui-size);
+  font-weight: 700;
+  transition: background .16s, border-color .16s, color .16s;
+}
+.primary { color: var(--on-blue); background: var(--blue); border-color: var(--blue); }
+.primary:hover { background: var(--blue-strong); border-color: var(--blue-strong); }
+.primary:disabled, .secondary:disabled { cursor: wait; opacity: .62; transform: none; }
+.secondary { color: var(--blue-strong); background: var(--card); border-color: var(--control-line); }
+.secondary:hover { background: var(--blue-soft); border-color: var(--control-line); }
+.danger { color: var(--red); background: var(--red-soft); border-color: var(--red-line); }
+.danger.subtle { background: var(--card); }
+
+.card, .home-meter, .panel, .metric, .blue-goal-card, .blue-kpis article, .transaction-group, .empty {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+sj-theme[variant="menu"] select,
+.dividend-actions select, .market-stock-picker select, .market-date-picker select, .transaction-form-grid input, .transaction-form-grid select, .setting input, .setting select {
+  min-height: 40px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+}
+
+/* A native select over the compact icon keeps keyboard and mobile pickers. */
+sj-theme {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-size);
+  font-weight: 600;
+  color: var(--muted);
+}
+sj-theme:not(:defined) { display: none; }
+sj-theme svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+sj-theme select { font: inherit; cursor: pointer; }
+sj-theme:not([variant]) {
+  position: relative;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+}
+sj-theme:not([variant]):hover { color: var(--blue); background: var(--blue-soft); }
+sj-theme:not([variant]):focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
+sj-theme:not([variant]) select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+:root[data-theme="dark"] sj-theme:not([variant="choices"]) .theme-light,
+:root[data-theme="light"] sj-theme:not([variant="choices"]) .theme-dark { display: none; }
+sj-theme[variant="menu"] { display: none; }
+sj-theme[variant="menu"] select { margin-left: auto; min-height: 44px; }
+sj-theme[variant="choices"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+sj-theme[variant="choices"] label {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 58px;
+  padding: 10px 4px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  cursor: pointer;
+}
+sj-theme[variant="choices"] input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+sj-theme[variant="choices"] label:hover { background: var(--blue-wash); }
+sj-theme[variant="choices"] label:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+sj-theme[variant="choices"] label:has(:checked) {
+  color: var(--blue-strong);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+sj-theme[variant="choices"] label:has(:checked)::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 4px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+@media (max-width: 800px) {
+  sj-theme[variant="menu"] { display: flex; padding: 10px; border-top: 1px solid var(--line); }
+}
+@media (max-width: 520px) {
+  sj-theme[variant="choices"] { gap: 6px; font-size: .8125rem; }
+  sj-theme[variant="choices"] label { flex-direction: column; gap: 5px; }
+}

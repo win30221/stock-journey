@@ -8,7 +8,7 @@ import { shiftDate } from '../lib/date.js';
 
 export function createComparisonPage({ stockSearch, fetchData, getCaches, getTargetDate, repaint, isActive, document = globalThis.document }) {
   const task = createCancellableTask();
-  const colors = ['#087e9b', '#7945cc', '#b45309', '#2563eb', '#be185d'];
+  const colors = ['var(--trend-price)', 'var(--purple)', 'var(--orange)', 'var(--blue)', 'var(--pink)'];
   let selected = [], start = '', end = '', query = '', error = '', progress = '', result = null, revision = 0;
   let reinvest = false, includeStock = false;
   let plotWidth = 1000;

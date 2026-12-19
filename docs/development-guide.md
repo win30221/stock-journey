@@ -37,12 +37,15 @@ flowchart TD
 | `frontend/js/repositories/browser.js` | 現有瀏覽器資料存取 | 初期沿用；雲端化時新增有相同契約的介面 |
 | `frontend/js/services/finmind.js` | 市場請求、逾時與取消 | 決定留在客戶端或由伺服器代理，保留錯誤語意 |
 | `frontend/js/app/dashboard.js`、`frontend/js/components/`、`frontend/js/app/stock-search.js` | HTML、DOM、路由與 UI 狀態 | 按功能改寫成 React 元件／hooks |
-| `frontend/styles.css` | 目前樣式與設計 token | 先保留視覺結果，再按元件範圍整理 |
+| `frontend/theme.js`、`frontend/theme.css` | 外觀偏好、共用元件、配色與尺寸 | 首頁、試算與儀表板共用 |
+| `frontend/styles.css` | 儀表板各頁版面與互動狀態 | 引用共用主題變數 |
 | `scripts/build-static.cjs`、`frontend/app.bundle.js` | 支援本機 HTML 的建置 | 正式切換交付方式後交由 Next.js 建置取代 |
 
 ## 介面樣式
 
-八個主頁沿用同一組藍白樣式。共用畫布、面板、控制項圓角與間距定義在 `frontend/styles.css` 的 token；一般面板優先用 `.panel` 與 `.panel-title`，頁首使用共用 `header()`。重要結果可以沿用退休生活預算的實色左側線與主數字，不另加漸層或發光。狀態與圖表的顏色保留原有語意。手機版社群入口在側欄選單，不搶占頁首。
+在頁首先載入 `theme.js`，再載入 `theme.css` 與各頁樣式。`<sj-theme>` 提供精簡選單，`variant="menu"` 用於手機側欄，`variant="choices"` 用於設定頁。`data-theme-mode` 代表偏好，`data-theme` 是實際配色。切換時只更新根元素、瀏覽器標題列和選擇器，不重新繪製儀表板。只有手動指定 light 或 dark 時才寫入 localStorage 的 `stock-journey:theme`，切回跟隨系統便移除。此偏好獨立於帳號設定和備份。
+
+共用畫布、面板、按鈕、欄位、圖表顏色與間距定義在 `frontend/theme.css`。山景 SVG 透過父頁面的 `color-scheme` 切換日夜。一般面板優先用 `.panel` 與 `.panel-title`，頁首使用共用 `header()`。重要結果可以沿用退休生活預算的實色左側線與主數字，不另加漸層或發光。狀態與圖表的顏色保留原有語意。手機版社群入口在側欄選單，不搶占頁首。
 
 ## 已建立的核心介面
 
@@ -135,7 +138,7 @@ Next.js 靜態匯出可繼續使用靜態主機，但應規劃透過網址開啟
 
 ## Cloudflare Pages 交付
 
-`node scripts/build-pages.cjs` 沿用 `build-static.cjs` 的 `buildBundle()`，在 `dist/` 產生最新腳本並複製 HTML／CSS 與頁面提供下載的公開範例 `my-stock-transactions.csv`，不修改 frontend/app.bundle.js。僅允許發布這四個檔案，避免公開其他個人 CSV、測試與文件；每次建置清空重建 `dist/`。新增圖片等執行時資源時，須同步更新 Pages 發布清單。Git 整合的建置命令與 `dist` 輸出目錄須於控制台設定，不新增影響既有 Workers 的 Wrangler 設定。詳見 [部署指南](cloudflare-pages.md)。
+`node scripts/build-pages.cjs` 沿用 `build-static.cjs` 的 `buildBundle()`，在 `dist/` 產生最新腳本並複製 HTML／CSS 與頁面提供下載的公開範例 `my-stock-transactions.csv`，不修改 frontend/app.bundle.js。僅允許發布建置清單列出的檔案，避免公開其他個人 CSV、測試與文件；每次建置清空重建 `dist/`。新增圖片等執行時資源時，須同步更新 Pages 發布清單。Git 整合的建置命令與 `dist` 輸出目錄須於控制台設定，不新增影響既有 Workers 的 Wrangler 設定。詳見 [部署指南](cloudflare-pages.md)。
 
 ## 驗證方式
 

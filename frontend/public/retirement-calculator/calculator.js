@@ -90,10 +90,10 @@ function renderChart({series, currentAge, targetAge, lifeExpectancy}) {
     <div class="plot" aria-hidden="true">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none">
         <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
-          <stop stop-color="#508dff" stop-opacity=".28"/><stop offset="1" stop-color="#508dff" stop-opacity=".03"/>
+          <stop stop-color="var(--chart-fill)" stop-opacity=".28"/><stop offset="1" stop-color="var(--chart-fill)" stop-opacity=".03"/>
         </linearGradient></defs>
         <polygon points="0,100 ${points} 100,100" fill="url(#fill)"/>
-        <polyline points="${points}" fill="none" stroke="#205ce0" stroke-width="3" vector-effect="non-scaling-stroke"/>
+        <polyline points="${points}" fill="none" stroke="var(--blue)" stroke-width="3" vector-effect="non-scaling-stroke"/>
       </svg>
       ${marker}
     </div>

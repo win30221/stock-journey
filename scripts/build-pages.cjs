@@ -50,7 +50,6 @@ function publicAssets() {
   for (const file of ['404.html', 'google5424173f950aaadf.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
     assets.set(file, fs.readFileSync(path.join(publicRoot, file)));
   }
-  addCalculator(assets);
   assets.set('robots.txt', `User-agent: *
 Allow: /
 Disallow: /api/
@@ -77,6 +76,10 @@ function buildPages({ cloud = true } = {}) {
   const assets = cloud ? publicAssets() : new Map();
   const html = cloud ? cloudHomepage() : fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
     .replace('<head>', '<head>\n    <meta name="robots" content="noindex" />');
+  for (const file of ['theme.css', 'theme.js']) {
+    assets.set(file, fs.readFileSync(path.join(frontendRoot, file)));
+  }
+  if (cloud) addCalculator(assets);
   assets.set('styles.css', styles);
   assets.set('app.bundle.js', bundle);
   assets.set('index.html', versionAssets(html, assets));

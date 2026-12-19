@@ -2,6 +2,10 @@
 
 `main` 同時提供 GitHub Pages 本機版及 Google 登入與 D1 雲端儲存的 Cloudflare 連線版，沿用原生 JavaScript 前端。Pages 建置使用雲端模式；本機 HTML 仍以瀏覽器儲存交易、退休規劃與市場快取。直接開啟 `frontend/index.html` 即可使用；也可放到靜態網站主機。市場資料同步需要網路連線。
 
+## 外觀設定
+
+首頁、免登入試算與儀表板預設跟隨裝置的深淺色。點選頁首的太陽或月亮即可切換，手機版儀表板可開啟菜單，也能在「設定 → 外觀設定」選擇。偏好只保存在目前瀏覽器的同一網站，會同步到其他開啟的分頁，與帳號、交易資料和備份分開。瀏覽器封鎖本機儲存時仍可在當頁切換。
+
 ## 開發與驗證
 
 開發與建置使用 Node.js 24。在專案根目錄執行以下指令。
@@ -20,7 +24,7 @@ git diff --check
 
 正式網址統一為 [stock-journey.pages.dev](https://stock-journey.pages.dev/)。既有 Pages 專案從 `main` 自動部署；其他分支不自動發布預覽。D1 沿用既有資料庫。
 
-執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布明列的公開首頁、免登入試算頁、樣式、插圖、分享圖、搜尋引擎檔案、404 頁、最新 bundle 與公開範例 CSV。建置會清空重建 `dist/`，請勿在其中存放資料。GitHub Pages 使用 `node scripts/build-pages.cjs --local` 產生 `dist-local/`。GitHub Pages 本機版保留原本的四個檔案並標記 noindex。下載後也可直接開啟 `frontend/index.html`。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
+執行 `node scripts/build-pages.cjs`，再以 `dist/` 作為部署目錄；僅發布明列的公開首頁、免登入試算頁、樣式、插圖、分享圖、搜尋引擎檔案、404 頁、最新 bundle 與公開範例 CSV。建置會清空重建 `dist/`，請勿在其中存放資料。GitHub Pages 使用 `node scripts/build-pages.cjs --local` 產生 `dist-local/`。GitHub Pages 本機版包含共用主題檔並標記 noindex。下載後也可直接開啟 `frontend/index.html`。連線版還需部署 Pages Functions 並設定 D1 與 Google Client ID。
 
 建立專案、自動部署與資料搬移步驟見 [Cloudflare Pages 部署指南](docs/cloudflare-pages.md)。
 

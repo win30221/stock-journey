@@ -13,6 +13,7 @@ const types = {
   'retirement-calculator/calculator.css':'text/css',
   'home.css':'text/css', 'mark.svg':'image/svg+xml', 'journey.svg':'image/svg+xml',
   'index.html':'text/html', 'app.bundle.js':'application/javascript',
+  'theme.css':'text/css', 'theme.js':'application/javascript',
   'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv',
 };
 let browser, server, origin;
@@ -61,6 +62,72 @@ async function exportBackup(page) {
   const download = await pending;
   return JSON.parse(await fs.readFile(await download.path(), 'utf8'));
 }
+
+test('theme follows system changes, persists manual choices and syncs open tabs without resetting input', async t => {
+  const page = await newPage(t);
+  const url = origin+'/dist/retirement-calculator/';
+  await page.emulateMedia({ colorScheme:'dark' });
+  await page.goto(url);
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  const picker = page.getByRole('combobox', { name:'外觀主題' });
+  assert.equal(await picker.inputValue(), 'system');
+  assert.equal(await scheme(), 'dark');
+  const amount = page.locator('#contribution');
+  await amount.fill('31000');
+  await page.emulateMedia({ colorScheme:'light' });
+  await page.waitForSelector('html[data-theme="light"]');
+  const peer = await page.context().newPage();
+  await peer.emulateMedia({ colorScheme:'light' });
+  await peer.goto(origin+'/dist-local/#settings');
+  await peer.locator('.appearance label').filter({hasText:'深色'}).click();
+  await page.waitForSelector('html[data-theme-mode="dark"]');
+  assert.equal(await picker.inputValue(), 'dark');
+  assert.equal(await scheme(), 'dark');
+  assert.equal(await amount.inputValue(), '31000');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['stock-journey:theme']);
+  await page.reload();
+  assert.equal(await scheme(), 'dark');
+  assert.equal(await picker.inputValue(), 'dark');
+  await picker.selectOption('light');
+  await page.emulateMedia({ colorScheme:'dark' });
+  assert.equal(await scheme(), 'light');
+  await picker.selectOption('system');
+  assert.equal(await scheme(), 'dark');
+  await peer.waitForSelector('html[data-theme-mode="system"]');
+  assert.equal(await peer.locator('.appearance :checked').inputValue(), 'system');
+  assert.equal(await page.evaluate(() => localStorage.length), 0);
+});
+
+test('theme still works without local storage', async t => {
+  const page = await newPage(t);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked', 'SecurityError'); } });
+  });
+  await page.emulateMedia({ colorScheme:'light' });
+  await page.goto(origin+'/dist/retirement-calculator/');
+  await page.locator('sj-theme select').selectOption('dark');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await page.locator('#apply').click();
+  assert.equal(await page.locator('#answer strong').innerText(), '59');
+});
+
+test('dashboard keeps a budget draft when switching appearance on desktop and in mobile navigation', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#overview');
+  await page.getByRole('button', {name:'前往新增生活費 →'}).click();
+  await page.locator('#budgetName').fill('房屋保險');
+  await page.locator('.header-actions sj-theme select').selectOption('dark');
+  assert.equal(await page.locator('#budgetName').inputValue(), '房屋保險');
+  await page.setViewportSize({width:320, height:680});
+  assert.equal(await page.locator('.header-actions sj-theme').isVisible(), false);
+  await page.getByRole('button', {name:'開啟菜單'}).click();
+  const menu = page.locator('.mobile-nav-panel sj-theme select');
+  assert.equal(await menu.inputValue(), 'dark');
+  await menu.selectOption('light');
+  await menu.press('Escape');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  assert.equal(await page.locator('#budgetName').inputValue(), '房屋保險');
+});
 
 test('eight routes share the page shell and keep mobile navigation and content within the viewport', async t => {
   const page = await newPage(t);
@@ -248,6 +315,13 @@ test('cloud mode keeps a device cache clear and invalid projection input out of 
     return route.fulfill({json:{ revision:writes.length+1, data:writes.at(-1)?.data || data }});
   });
   await page.goto(origin+'/dist/#settings');
+  await page.locator('.appearance label').filter({hasText:'深色'}).click();
+  assert.equal(await page.locator('.header-actions sj-theme select').inputValue(), 'dark');
+  await navigate(page, 'budget');
+  await page.setViewportSize({width:820, height:900});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({width:1360, height:900});
+  await navigate(page, 'settings');
   await page.locator('#clearMarket').click();
   await page.locator('[data-confirm-accept]').click();
   await page.getByText(/市場快取已清除/).first().waitFor();
@@ -460,6 +534,8 @@ test('visitors can read, migrate, sign in to a bookmarked route, and sign out', 
 
   const bookmark = origin+'/dist/#budget';
   await page.goto(bookmark);
+  await page.locator('.home-bar sj-theme select').selectOption('dark');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   const login = page.locator('#googleSignIn button');
   await login.waitFor();
   for (const width of [320, 390, 768, 1360]) {
@@ -477,12 +553,14 @@ test('visitors can read, migrate, sign in to a bookmarked route, and sign out', 
   await login.click();
   await page.locator('.shell').waitFor();
   assert.equal(await page.locator('h1').innerText(), '退休生活預算');
+  assert.equal(await page.locator('.header-actions sj-theme select').inputValue(), 'dark');
   assert.equal(await page.locator('.home').count(), 0);
   assert.equal(page.url(), bookmark);
   assert.deepEqual(reads, [true]);
   await page.locator('#accountToggle').click();
   await page.locator('#accountLogout').click();
   await login.waitFor();
+  assert.equal(await page.locator('.home-bar sj-theme select').inputValue(), 'dark');
   assert.equal(authenticated, false);
   assert.equal(await page.locator('.shell').count(), 0);
   assert.equal(page.url(), bookmark);
@@ -521,7 +599,7 @@ test('anonymous retirement projections match the shared model without login, sto
   for (const match of markup.matchAll(/(?:src|href)="(\.\.?\/[^"]+\?v=[a-f0-9]{16})"/g)) {
     allowed.add(new URL(match[1], url).href);
   }
-  assert.equal(allowed.size, 5);
+  assert.equal(allowed.size, 7);
   const { calculateRetirementProjection } = await import('../../frontend/js/domain/retirement.js');
   const model = calculateRetirementProjection({
     currentMonth:'2026-01', autoRetirementAge:true, currentAge:35, currentAssets:1000000,

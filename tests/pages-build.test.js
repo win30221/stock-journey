@@ -11,7 +11,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'stock-journey-pages-'));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
 
-  for (const file of [...sourceFiles, 'index.html', 'styles.css', 'my-stock-transactions.csv'].map(file => `frontend/${file}`).concat([
+  for (const file of [...sourceFiles, 'index.html', 'styles.css', 'theme.css', 'theme.js', 'my-stock-transactions.csv'].map(file => `frontend/${file}`).concat([
     'scripts/build-static.cjs', 'scripts/build-pages.cjs'])) {
     const target = path.join(fixture, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -29,10 +29,10 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
     '404.html', 'app.bundle.js', 'google5424173f950aaadf.html', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
-    'my-stock-transactions.csv', 'retirement-calculator', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css',
+    'my-stock-transactions.csv', 'retirement-calculator', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css', 'theme.css', 'theme.js',
   ]);
   assert.equal(fs.readFileSync(path.join(output, 'app.bundle.js'), 'utf8'), buildBundle());
-  for (const file of ['styles.css', 'my-stock-transactions.csv']) {
+  for (const file of ['styles.css', 'theme.css', 'theme.js', 'my-stock-transactions.csv']) {
     assert.deepEqual(fs.readFileSync(path.join(output, file)), fs.readFileSync(path.join(projectRoot, 'frontend', file)));
   }
   assert.match(fs.readFileSync(path.join(output, 'index.html'), 'utf8'), /name="stock-journey-storage" content="cloud"/);
@@ -64,13 +64,18 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
       .update(read('retirement-calculator/'+file)).digest('hex').slice(0, 16);
     assert.ok(calculator.includes(`"./${file}?v=${version}"`));
   }
+  for (const html of [home, calculator]) {
+    for (const file of ['theme.css', 'theme.js']) {
+      assert.equal(html.split(file+'?v=').length, 2);
+    }
+  }
   assert.match(read('404.html'), /name="robots" content="noindex"/);
   const localOutput = path.join(fixture, 'dist-local');
   execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs'), '--local'], {
     env:{ ...process.env, CF_PAGES_BRANCH:'test-pr', NODE_PATH:path.join(projectRoot, 'node_modules') },
   });
   assert.deepEqual(fs.readdirSync(localOutput).sort(), [
-    'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css',
+    'app.bundle.js', 'index.html', 'my-stock-transactions.csv', 'styles.css', 'theme.css', 'theme.js',
   ]);
   const local = fs.readFileSync(path.join(localOutput, 'index.html'), 'utf8');
   assert.match(local, /name="robots" content="noindex"/);
@@ -78,7 +83,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   for (const dir of [output, localOutput]) {
     const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
     assert.equal(html.includes('name="stock-journey-storage"'), dir === output);
-    for (const file of ['app.bundle.js', 'styles.css']) {
+    for (const file of ['app.bundle.js', 'styles.css', 'theme.css', 'theme.js']) {
       const version = require('node:crypto').createHash('sha256')
         .update(fs.readFileSync(path.join(dir, file))).digest('hex').slice(0, 16);
       assert.ok(html.includes(`"./${file}?v=${version}"`));
