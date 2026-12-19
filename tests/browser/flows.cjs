@@ -512,11 +512,16 @@ test('public calculator is linked and explains the model without JavaScript', as
 test('anonymous retirement projections match the shared model without login, storage or outbound data', async t => {
   const page = await newPage(t);
   const requests = [];
-  page.on('request', request => requests.push(request.url()));
+  page.on('request', request => requests.push([request.method(), request.url()]));
   const url = origin+'/dist/retirement-calculator/';
   await page.goto(url);
-  const initialRequests = requests.length;
-  assert.ok(requests.every(url => url.startsWith(origin+'/dist/')));
+  // Chrome can request the favicon after load. Only allow exact URLs from the original HTML.
+  const markup = await fs.readFile(path.join(root, 'dist/retirement-calculator/index.html'), 'utf8');
+  const allowed = new Set([url]);
+  for (const match of markup.matchAll(/(?:src|href)="(\.\.?\/[^"]+\?v=[a-f0-9]{16})"/g)) {
+    allowed.add(new URL(match[1], url).href);
+  }
+  assert.equal(allowed.size, 5);
   const { calculateRetirementProjection } = await import('../../frontend/js/domain/retirement.js');
   const model = calculateRetirementProjection({
     currentMonth:'2026-01', autoRetirementAge:true, currentAge:35, currentAssets:1000000,
@@ -550,7 +555,7 @@ test('anonymous retirement projections match the shared model without login, sto
   await page.locator('.primary').click();
   assert.equal(await page.evaluate(() => document.activeElement.id), 'results');
   assert.equal(page.url(), url);
-  assert.equal(requests.length, initialRequests);
+  assert.deepEqual(requests.filter(([method, target]) => method !== 'GET' || !allowed.has(target)), []);
   assert.deepEqual(await page.evaluate(async () => [localStorage.length, sessionStorage.length,
     (await indexedDB.databases()).length]), [0,0,0]);
 });
