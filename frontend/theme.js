@@ -56,28 +56,105 @@
     connectedCallback() {
       if (!this.firstChild) {
         const choices = Object.entries(modes);
-        if (this.getAttribute('variant') === 'choices') {
+        const variant = this.getAttribute('variant');
+        if (variant === 'choices') {
           this.setAttribute('role', 'radiogroup');
           this.setAttribute('aria-label', '外觀主題');
           this.innerHTML = choices.map(([id, label]) =>
             `<label><input type="radio" name="appearance" value="${id}">${icon(id)}${label}</label>`
           ).join('');
+          this.addEventListener('change', event => choose(event.target.value));
+        } else if (variant === 'menu') {
+          this.setAttribute('role', 'group');
+          this.setAttribute('aria-label', '外觀主題');
+          this.innerHTML = choices.map(([id, label]) =>
+            `<button type="button" value="${id}">${icon(id)}${label}</button>`
+          ).join('');
+          this.querySelectorAll('button').forEach(button => {
+            button.addEventListener('click', () => choose(button.value));
+          });
         } else {
-          const label = this.getAttribute('variant') === 'menu' ? '外觀設定' : '';
-          const options = choices.map(([id, text]) => `<option value="${id}">${text}</option>`).join('');
-          this.innerHTML = `${icon('light')}${icon('dark')}${label}<select aria-label="外觀主題">${options}</select>`;
+          this.createMenu(choices);
         }
-        this.addEventListener('change', event => choose(event.target.value));
       }
       this.sync();
     }
 
+    disconnectedCallback() {
+      if (this.menu) this.closeMenu();
+    }
+
+    createMenu(choices) {
+      const items = choices.map(([id, label]) =>
+        `<button type="button" role="menuitemradio" tabindex="-1" value="${id}">
+          ${icon(id)}${label}
+          <svg class="theme-check" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+        </button>`
+      ).join('');
+      this.innerHTML = `
+        <button type="button" class="theme-trigger" aria-haspopup="menu" aria-expanded="false">
+          ${icon('light')}${icon('dark')}
+        </button>
+        <div role="menu" aria-label="外觀主題" hidden>${items}</div>`;
+      this.trigger = this.querySelector('.theme-trigger');
+      this.menu = this.querySelector('[role="menu"]');
+      this.items = [...this.menu.querySelectorAll('button')];
+      this.onOutside = event => {
+        if (!this.contains(event.target)) this.closeMenu();
+      };
+      this.trigger.addEventListener('click', () => {
+        if (this.menu.hidden) this.openMenu(this.items.find(item => item.value === mode));
+        else this.closeMenu();
+      });
+      this.items.forEach(item => item.addEventListener('click', () => {
+        choose(item.value);
+        this.closeMenu(true);
+      }));
+      this.addEventListener('focusout', event => {
+        if (event.relatedTarget && !this.contains(event.relatedTarget)) this.closeMenu();
+      });
+      this.addEventListener('keydown', event => {
+        const index = this.items.indexOf(event.target);
+        if (!this.menu.hidden && (event.key === 'Escape' || (event.key === 'Tab' && event.shiftKey && index >= 0))) {
+          event.preventDefault();
+          this.closeMenu(true);
+          return;
+        }
+        let next;
+        switch (event.key) {
+          case 'ArrowDown': next = this.items[index + 1] || this.items[0]; break;
+          case 'ArrowUp': next = this.items[index - 1] || this.items.at(-1); break;
+          case 'Home': next = this.items[0]; break;
+          case 'End': next = this.items.at(-1); break;
+          default: return;
+        }
+        event.preventDefault();
+        this.openMenu(next);
+      });
+    }
+
+    openMenu(item) {
+      this.menu.hidden = false;
+      this.trigger.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', this.onOutside);
+      item.focus({ preventScroll:true });
+    }
+
+    closeMenu(restoreFocus = false) {
+      document.removeEventListener('pointerdown', this.onOutside);
+      this.menu.hidden = true;
+      this.trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) this.trigger.focus({ preventScroll:true });
+    }
+
     sync() {
-      const select = this.querySelector('select');
-      if (select) {
-        select.value = mode;
-        select.title = `外觀設定（${modes[mode]}）`;
+      if (this.trigger) {
+        this.trigger.title = `外觀主題（${modes[mode]}）`;
+        this.trigger.setAttribute('aria-label', this.trigger.title);
       }
+      this.querySelectorAll('button[value]').forEach(button => {
+        button.setAttribute(this.menu ? 'aria-checked' : 'aria-pressed', String(button.value === mode));
+      });
       this.querySelectorAll('input').forEach(input => { input.checked = input.value === mode; });
     }
   }

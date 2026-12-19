@@ -63,14 +63,52 @@ async function exportBackup(page) {
   return JSON.parse(await fs.readFile(await download.path(), 'utf8'));
 }
 
+async function selectTheme(page, mode) {
+  await page.locator('.theme-trigger').click();
+  await page.locator(`[role="menuitemradio"][value="${mode}"]`).click();
+  assert.equal(await page.locator('.theme-trigger').getAttribute('aria-expanded'), 'false');
+}
+
+test('theme menu supports keyboard selection, focus return, outside clicks and a narrow screen', async t => {
+  const page = await newPage(t);
+  await page.setViewportSize({width:320, height:680});
+  await page.goto(origin+'/dist/retirement-calculator/');
+  const trigger = page.getByRole('button', {name:/外觀主題/});
+  const menu = page.getByRole('menu', {name:'外觀主題'});
+  await trigger.press('Enter');
+  const bounds = await menu.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  assert.equal(await menu.getByRole('menuitemradio', {checked:true}).innerText(), '跟隨系統');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator(':focus').innerText(), '深色');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('html').getAttribute('data-theme-mode'), 'dark');
+  assert.ok(await trigger.evaluate(node => document.activeElement === node));
+  await trigger.click();
+  assert.ok(await menu.locator('[aria-checked="true"] .theme-check').isVisible());
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  assert.ok(await trigger.evaluate(node => document.activeElement === node));
+  assert.equal(await menu.isVisible(), false);
+  await trigger.click();
+  // The menu overlaps the middle of the heading on a narrow phone.
+  await page.locator('h1').click({position:{x:5,y:10}});
+  assert.equal(await menu.isVisible(), false);
+  await trigger.press('ArrowDown');
+  await page.keyboard.press('Tab');
+  assert.equal(await menu.isVisible(), false);
+  assert.ok(await page.locator('.account').evaluate(node => document.activeElement === node));
+  assert.equal(await page.locator('html').getAttribute('data-theme-mode'), 'dark');
+});
+
 test('theme follows system changes, persists manual choices and syncs open tabs without resetting input', async t => {
   const page = await newPage(t);
   const url = origin+'/dist/retirement-calculator/';
   await page.emulateMedia({ colorScheme:'dark' });
   await page.goto(url);
   const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
-  const picker = page.getByRole('combobox', { name:'外觀主題' });
-  assert.equal(await picker.inputValue(), 'system');
+  const picker = page.locator('sj-theme [aria-checked="true"]');
+  assert.equal(await picker.getAttribute('value'), 'system');
   assert.equal(await scheme(), 'dark');
   const amount = page.locator('#contribution');
   await amount.fill('31000');
@@ -81,17 +119,17 @@ test('theme follows system changes, persists manual choices and syncs open tabs 
   await peer.goto(origin+'/dist-local/#settings');
   await peer.locator('.appearance label').filter({hasText:'深色'}).click();
   await page.waitForSelector('html[data-theme-mode="dark"]');
-  assert.equal(await picker.inputValue(), 'dark');
+  assert.equal(await picker.getAttribute('value'), 'dark');
   assert.equal(await scheme(), 'dark');
   assert.equal(await amount.inputValue(), '31000');
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['stock-journey:theme']);
   await page.reload();
   assert.equal(await scheme(), 'dark');
-  assert.equal(await picker.inputValue(), 'dark');
-  await picker.selectOption('light');
+  assert.equal(await picker.getAttribute('value'), 'dark');
+  await selectTheme(page, 'light');
   await page.emulateMedia({ colorScheme:'dark' });
   assert.equal(await scheme(), 'light');
-  await picker.selectOption('system');
+  await selectTheme(page, 'system');
   assert.equal(await scheme(), 'dark');
   await peer.waitForSelector('html[data-theme-mode="system"]');
   assert.equal(await peer.locator('.appearance :checked').inputValue(), 'system');
@@ -105,7 +143,7 @@ test('theme still works without local storage', async t => {
   });
   await page.emulateMedia({ colorScheme:'light' });
   await page.goto(origin+'/dist/retirement-calculator/');
-  await page.locator('sj-theme select').selectOption('dark');
+  await selectTheme(page, 'dark');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   await page.locator('#apply').click();
   assert.equal(await page.locator('#answer strong').innerText(), '59');
@@ -116,15 +154,15 @@ test('dashboard keeps a budget draft when switching appearance on desktop and in
   await page.goto(origin+'/dist-local/#overview');
   await page.getByRole('button', {name:'前往新增生活費 →'}).click();
   await page.locator('#budgetName').fill('房屋保險');
-  await page.locator('.header-actions sj-theme select').selectOption('dark');
+  await selectTheme(page, 'dark');
   assert.equal(await page.locator('#budgetName').inputValue(), '房屋保險');
   await page.setViewportSize({width:320, height:680});
   assert.equal(await page.locator('.header-actions sj-theme').isVisible(), false);
   await page.getByRole('button', {name:'開啟菜單'}).click();
-  const menu = page.locator('.mobile-nav-panel sj-theme select');
-  assert.equal(await menu.inputValue(), 'dark');
-  await menu.selectOption('light');
-  await menu.press('Escape');
+  const menu = page.locator('.mobile-nav-panel sj-theme');
+  assert.equal(await menu.getByRole('button', {pressed:true}).innerText(), '深色');
+  await menu.getByRole('button', {name:'淺色'}).click();
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   assert.equal(await page.locator('#budgetName').inputValue(), '房屋保險');
 });
@@ -316,7 +354,7 @@ test('cloud mode keeps a device cache clear and invalid projection input out of 
   });
   await page.goto(origin+'/dist/#settings');
   await page.locator('.appearance label').filter({hasText:'深色'}).click();
-  assert.equal(await page.locator('.header-actions sj-theme select').inputValue(), 'dark');
+  assert.equal(await page.locator('.header-actions sj-theme [aria-checked="true"]').getAttribute('value'), 'dark');
   await navigate(page, 'budget');
   await page.setViewportSize({width:820, height:900});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -534,7 +572,7 @@ test('visitors can read, migrate, sign in to a bookmarked route, and sign out', 
 
   const bookmark = origin+'/dist/#budget';
   await page.goto(bookmark);
-  await page.locator('.home-bar sj-theme select').selectOption('dark');
+  await selectTheme(page, 'dark');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   const login = page.locator('#googleSignIn button');
   await login.waitFor();
@@ -553,14 +591,16 @@ test('visitors can read, migrate, sign in to a bookmarked route, and sign out', 
   await login.click();
   await page.locator('.shell').waitFor();
   assert.equal(await page.locator('h1').innerText(), '退休生活預算');
-  assert.equal(await page.locator('.header-actions sj-theme select').inputValue(), 'dark');
+  assert.equal(await page.locator('.header-actions sj-theme [aria-checked="true"]').getAttribute('value'), 'dark');
   assert.equal(await page.locator('.home').count(), 0);
   assert.equal(page.url(), bookmark);
   assert.deepEqual(reads, [true]);
+  await page.locator('.theme-trigger').click();
   await page.locator('#accountToggle').click();
+  assert.equal(await page.locator('.theme-trigger').getAttribute('aria-expanded'), 'false');
   await page.locator('#accountLogout').click();
   await login.waitFor();
-  assert.equal(await page.locator('.home-bar sj-theme select').inputValue(), 'dark');
+  assert.equal(await page.locator('.home-bar sj-theme [aria-checked="true"]').getAttribute('value'), 'dark');
   assert.equal(authenticated, false);
   assert.equal(await page.locator('.shell').count(), 0);
   assert.equal(page.url(), bookmark);

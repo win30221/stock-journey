@@ -107,7 +107,6 @@ a { color: var(--blue); }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-sj-theme[variant="menu"] select,
 .dividend-actions select, .market-stock-picker select, .market-date-picker select, .transaction-form-grid input, .transaction-form-grid select, .setting input, .setting select {
   min-height: 40px;
   padding: 8px 10px;
@@ -117,7 +116,7 @@ sj-theme[variant="menu"] select,
   border-radius: var(--control-radius);
 }
 
-/* A native select over the compact icon keeps keyboard and mobile pickers. */
+/* Appearance picker shared by the header, mobile drawer and settings. */
 sj-theme {
   display: flex;
   align-items: center;
@@ -136,24 +135,70 @@ sj-theme svg {
   stroke-linejoin: round;
   stroke-width: 1.8;
 }
-sj-theme select { font: inherit; cursor: pointer; }
-sj-theme:not([variant]) {
-  position: relative;
+sj-theme button {
+  display: flex;
+  align-items: center;
   justify-content: center;
-  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+sj-theme:not([variant]) { position: relative; flex: none; }
+sj-theme .theme-trigger {
   width: 44px;
   height: 44px;
   border: 1px solid var(--line);
   border-radius: 50%;
   background: var(--card);
 }
-sj-theme:not([variant]):hover { color: var(--blue); background: var(--blue-soft); }
-sj-theme:not([variant]):focus-within { outline: 3px solid var(--blue); outline-offset: 2px; }
-sj-theme:not([variant]) select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-:root[data-theme="dark"] sj-theme:not([variant="choices"]) .theme-light,
-:root[data-theme="light"] sj-theme:not([variant="choices"]) .theme-dark { display: none; }
+sj-theme .theme-trigger:hover,
+sj-theme .theme-trigger[aria-expanded="true"] {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--control-line);
+}
+:root[data-theme="dark"] .theme-trigger .theme-light,
+:root[data-theme="light"] .theme-trigger .theme-dark { display: none; }
+sj-theme [role="menu"] {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 9px);
+  right: 0;
+  width: 192px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--card);
+  box-shadow: 0 10px 32px rgb(4 17 38 / 18%), 0 2px 6px rgb(4 17 38 / 6%);
+}
+sj-theme [role="menuitemradio"] {
+  justify-content: start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+}
+sj-theme [role="menuitemradio"] + button { margin-top: 2px; }
+sj-theme [role="menuitemradio"] svg { width: 18px; height: 18px; color: var(--muted); }
+sj-theme [role="menuitemradio"] .theme-check { margin-left: auto; visibility: hidden; stroke-width: 2.4; }
+sj-theme [role="menuitemradio"]:hover { background: var(--blue-wash); }
+sj-theme [role="menuitemradio"]:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+sj-theme [aria-checked="true"], sj-theme [aria-pressed="true"] {
+  color: var(--blue-strong);
+  background: var(--blue-soft);
+}
+sj-theme [aria-checked="true"] svg { color: var(--blue); }
+sj-theme [aria-checked="true"] .theme-check { visibility: visible; }
 sj-theme[variant="menu"] { display: none; }
-sj-theme[variant="menu"] select { margin-left: auto; min-height: 44px; }
+sj-theme[variant="menu"] button { flex: 1; flex-direction: column; gap: 5px; min-height: 62px; font-size: .8125rem; }
+@media (max-width: 420px) {
+  sj-theme:has(+ :not([hidden])) [role="menu"] { right: -40px; }
+}
 sj-theme[variant="choices"] {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -192,7 +237,7 @@ sj-theme[variant="choices"] label:has(:checked)::after {
   transform: rotate(45deg);
 }
 @media (max-width: 800px) {
-  sj-theme[variant="menu"] { display: flex; padding: 10px; border-top: 1px solid var(--line); }
+  sj-theme[variant="menu"] { display: flex; gap: 3px; margin-top: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 }
 @media (max-width: 520px) {
   sj-theme[variant="choices"] { gap: 6px; font-size: .8125rem; }
