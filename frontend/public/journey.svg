@@ -16,8 +16,7 @@
       .pines { fill: #1a3456; }
       .hill { fill: #112746; }
       .trail { fill: #43768a; }
-      .road { fill: #547390; }
-      .completed { fill: #dfae65; }
+      .road { fill: #dfae65; }
       .flag { opacity: .8; }
       .pole { stroke: #b5d3ea; }
       .glow { opacity: .65; }
@@ -90,12 +89,15 @@
   </g>
   <path class="hill" fill="#143c66" d="M439 600 622 572 722 540 807 492 870 426 900 405 943 406 974 421 1080 405V600Z"/>
   <path class="trail" fill="#3c8597" d="M454 600 622 572 722 540 807 492 870 426 900 405 943 406 976 424 905 423 858 462 827 507 690 575Z"/>
-  <path class="road" fill="#93b9cf" d="M856 478Q920 448 891 429L910 408H918L902 429Q938 445 864 486Z"/>
-  <path class="completed" fill="#ffbc50" d="M654 600Q699 560 789 544T829 504Q814 491 856 478L864 486Q847 491 848 505Q916 542 813 559T739 600Z"/>
+  <path class="road" fill="#ffbc50" d="M654 600Q699 560 789 544T829 504
+    C808 490 839 480 859 470S902 449 890 436
+    C881 426 896 414 910 406H920
+    C901 421 897 427 902 433
+    C921 453 891 473 866 488Q841 498 848 505Q916 542 813 559T739 600Z"/>
   <g transform="translate(859 481)">
     <circle class="glow" r="50" fill="url(#waypoint)"/>
     <circle r="17" fill="#16304c" opacity=".85"/>
-    <circle class="completed" r="12" fill="#ffbc50"/>
+    <circle class="road" r="12" fill="#ffbc50"/>
     <circle r="6" fill="#fffae4"/>
   </g>
   <g class="flag" transform="translate(913 409)">

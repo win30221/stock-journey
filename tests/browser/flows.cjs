@@ -781,3 +781,32 @@ test('populated overview shares its day/night scene and retirement result across
   await page.locator('.goal-summary button').click();
   await page.locator('.budget-page').waitFor();
 });
+
+test('the public mountain road and the overview trail reach the flagpole', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist/journey.svg');
+  const connected = await page.evaluate(() => {
+    const road = document.querySelector('path.road');
+    const pole = document.querySelector('.pole');
+    const base = pole.getPointAtLength(0).matrixTransform(pole.getCTM()).matrixTransform(road.getCTM().inverse());
+    return road.isPointInFill(base);
+  });
+  assert.ok(connected, 'public flagpole must stand on the road');
+
+  const { coverageLandscape } = await import('../../frontend/js/components/coverage-landscape.js');
+  await page.goto('about:blank');
+  for (const coverage of [75, 99, 100, 150]) {
+    await page.setContent(coverageLandscape(coverage));
+    const distances = await page.evaluate(() => {
+      const pole = document.querySelector('.trail-flag path');
+      const base = pole.getPointAtLength(0).matrixTransform(pole.getCTM());
+      return ['.trail-route', '.trail-completed'].map(selector => {
+        const path = document.querySelector(selector);
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getCTM());
+        return Math.hypot(end.x - base.x, end.y - base.y);
+      });
+    });
+    assert.ok(distances[0] < 0.1, 'the whole trail ends at the flag');
+    assert.equal(distances[1] < 0.1, coverage >= 100, 'gold reaches the flag only at the goal');
+  }
+});

@@ -6,6 +6,7 @@ const bends = [
   [312, 134, 404, 129], [475, 124, 427, 109],
   [401, 98, 458, 88], [478, 81, 488, 81],
 ];
+const summitPoint = bends.at(-1).slice(2);
 const trail = `M${start} Q${bends.join(' ')}`;
 
 export function coveragePosition(coverage) {
@@ -102,7 +103,10 @@ function ridge(stage) {
     <path fill="var(--trail-near)" d="M425 280Q483 241 560 220V280H425ZM0 250 114 239 201 280H0Z"/>
     ${pines([[481,264,1.4],[509,259,1.9],[543,255,stage < 2 ? 3.8 : 2.7],[79,257,1.4],[114,261,1.9],[137,264,1.05]],'var(--trail-near)')}
     <path fill="${stage ? 'var(--trail-gold)' : 'var(--trail-path)'}" d="M104 280Q112 259 174 233L174 241Q157 251 143 280Z"/>
-    <path d="${trail}" stroke="var(--trail-path)" stroke-width="8" stroke-linecap="round" fill="none"/>`;
+    <g fill="none" stroke-linecap="round">
+      <path d="${trail}" stroke="#0a2645" stroke-opacity=".48" stroke-width="11"/>
+      <path class="trail-route" d="${trail}" stroke="var(--trail-path)" stroke-width="8"/>
+    </g>`;
 }
 
 function routeMarker({ x, y, route, stage }) {
@@ -112,7 +116,7 @@ function routeMarker({ x, y, route, stage }) {
       <path stroke="#542f25" stroke-width="4" d="M0 2v-34"/>
       <path fill="#ffb155" stroke="#6b432a" stroke-width="1.5" d="M-9-30H12L19-24 12-18H-9Z"/>
     </g>` : ''}
-    ${stage >= 4 ? `<g class="trail-flag" transform="translate(491 80)">
+    ${stage >= 4 ? `<g class="trail-flag" transform="translate(${summitPoint.join(' ')})">
       <path stroke="var(--trail-pole)" stroke-width="3" d="M0 0v-54"/>
       <path fill="${stage === 5 ? '#ff6141' : '#ffb343'}" d="M1-52C15-60 21-42 38-48L29-38 38-28C20-23 16-38 1-31Z"/>
       <circle cy="-55" r="3" fill="#ffc966"/>
