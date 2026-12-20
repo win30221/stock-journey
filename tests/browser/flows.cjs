@@ -734,8 +734,17 @@ test('populated overview shares its day/night scene and retirement result across
   });
   await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#overview');
   const scene = page.locator('.overview-landscape');
-  await scene.evaluate(img => img.decode());
+  await scene.waitFor();
+  assert.equal(await scene.getAttribute('data-stage'), '3');
+  await scene.getByRole('img', {name:'退休登山旅程，穿越雲海'}).waitFor();
   assert.equal(await page.locator('.blue-goal-value').innerText(), '50%');
+  const markerDistance = await scene.evaluate(el => {
+    const path = el.querySelector('.trail-completed');
+    const end = path.getPointAtLength(path.getTotalLength());
+    const position = el.querySelector('.trail-position').transform.baseVal.consolidate().matrix;
+    return Math.hypot(end.x - position.e, end.y - position.f);
+  });
+  assert.ok(markerDistance < 0.1, 'progress light must sit at the end of the gold trail');
   assert.match(await page.locator('.goal-difference').innerText(), /15,000 元/);
   const metrics = page.locator('.blue-kpis article');
   assert.match(await metrics.nth(0).innerText(), /5,040,000 元/);
@@ -746,6 +755,13 @@ test('populated overview shares its day/night scene and retirement result across
     await page.emulateMedia({ colorScheme:width <= 390 ? 'dark' : 'light' });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.equal(await scene.locator('.trail-night').isVisible(), width <= 390);
+    assert.equal(await scene.locator('.trail-day').isVisible(), width > 390);
+    const marker = await scene.locator('.trail-position').boundingBox();
+    const frame = await scene.boundingBox();
+    const label = await page.locator('.blue-goal-value').boundingBox();
+    assert.ok(marker.height >= 20 && marker.x > label.x + label.width);
+    assert.ok(marker.y >= frame.y && marker.y + marker.height <= frame.y + frame.height);
     assert.ok(await page.locator('.trend-milestone-label').evaluateAll(labels => {
       const boxes = labels.map(el => el.getBoundingClientRect());
       return boxes.length > 1 && boxes.every((a,i) => boxes.slice(i+1).every(b =>

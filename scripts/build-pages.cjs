@@ -75,13 +75,11 @@ function buildPages({ cloud = true } = {}) {
   const styles = fs.readFileSync(path.join(frontendRoot, 'styles.css'));
   const assets = cloud ? publicAssets() : new Map();
   const html = cloud ? cloudHomepage() : fs.readFileSync(path.join(frontendRoot, 'index.html'), 'utf8')
-    .replace('./public/journey.svg', './journey.svg')
     .replace('<head>', '<head>\n    <meta name="robots" content="noindex" />');
   for (const file of ['theme.css', 'theme.js']) {
     assets.set(file, fs.readFileSync(path.join(frontendRoot, file)));
   }
   if (cloud) addCalculator(assets);
-  else assets.set('journey.svg', fs.readFileSync(path.join(publicRoot, 'journey.svg')));
   assets.set('styles.css', styles);
   assets.set('app.bundle.js', bundle);
   assets.set('index.html', versionAssets(html, assets));

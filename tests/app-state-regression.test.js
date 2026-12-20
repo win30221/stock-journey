@@ -260,22 +260,48 @@ test('dividend cards use Taipei months and years when the device is still on the
 });
 
 test('overview distinguishes missing holdings, pending data, zero income and an exceeded target', t => {
-  const {run} = createAppFixture(t);
+  const {run, nodes, element} = createAppFixture(t);
   const overview = () => run('blueDashboardOverview(metrics())');
   assert.match(overview(), /新手設定進度/);
   assert.doesNotMatch(overview(), /blue-goal-value/);
+  assert.match(overview(), /準備出發，尚無覆蓋率/);
   run(`budgetPlans=[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}];
     budgetItems=[{id:'rent',planId:'default',name:'房租',bucket:'NEED',isActive:true,calculationMode:'RECURRING',
       occurrenceAmount:10000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-09'}]`);
   assert.match(overview(), /待加入持股/);
   run(`transactions=[{id:'buy',date:'2026-01-02',symbol:'0050',quantity:10000,price:70,fee:0,acquisitionType:'MANUAL_BUY'}]`);
   assert.match(overview(), /待補齊配息資料/);
+  assert.match(overview(), /準備出發，尚無覆蓋率/);
   assert.match(overview(), /overviewBirthMonthForm/);
   run(`marketCaches=[{symbol:'0050',prices:[{date:'2026-02-02',close:72}],dividends:[],
     dividendCoverageFrom:'2025-01-01',dividendCheckedThrough:'2026-09-07',splitCheckedThrough:'2026-09-07'}]`);
   assert.match(overview(), /class="blue-goal-value">0%/);
+  assert.match(overview(), /data-stage="0"/);
+  assert.doesNotMatch(overview(), /尚無覆蓋率/);
   run(`marketCaches=[{...marketCaches[0], dividends:[{cash:13.5,exDate:'2026-02-03',paymentDate:'2026-02-10'}]}]`);
   assert.match(overview(), /class="blue-goal-value">150%/);
   assert.match(overview(), /aria-valuenow="100.0"/);
   assert.match(overview(), /每月多出 <b>5,000 元/);
+  assert.match(overview(), /data-stage="5"/);
+  const nearGoal = run('overviewCoverage({avg:9999, elapsedMonths:9}, false)');
+  assert.match(nearGoal, /data-stage="4"/);
+  assert.match(nearGoal, /&lt;100%/);
+  assert.doesNotMatch(nearGoal, /已達標/);
+  const exactGoal = run('overviewCoverage({avg:10000, elapsedMonths:9}, false)');
+  assert.match(exactGoal, /data-stage="5"/);
+  assert.match(exactGoal, /剛好覆蓋每月生活費/);
+
+  const summary = Object.assign(element(), {contains:() => false});
+  nodes.set('.overview-summary', summary);
+  element('overviewBirthMonthForm');
+  const input = element('overviewBirthMonth');
+  input.value = '1986-02';
+  input.focus();
+  run(`page='overview';
+    marketCaches=[{...marketCaches[0], dividends:[{cash:4.5,exDate:'2026-02-03',paymentDate:'2026-02-10'}]}];
+    refreshMarketView();`);
+  assert.match(summary.innerHTML, /class="blue-goal-value">50%/);
+  assert.match(summary.innerHTML, /data-stage="3"/);
+  assert.equal(run('document.activeElement'), input);
+  assert.equal(input.value, '1986-02');
 });

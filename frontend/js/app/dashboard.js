@@ -1,3 +1,4 @@
+import { coverageLandscape } from '../components/coverage-landscape.js';
 import { createMarketBrowser } from './market-browser.js';
 import { projectionChart, bindProjectionChart, addProjectionMethodInfo } from '../components/projection-chart.js';
 import { addNumberSteppers } from '../components/number-stepper.js';
@@ -415,8 +416,21 @@ function refreshMarketView() {
     return;
   }
   // Background updates must not replace an editor or a form being filled in.
-  if (transactionModalOpen || aiImportGuideOpen || budgetEditorOpen || page==='settings' || document.querySelector('#overviewBirthMonthForm')) {
-    if (page === 'overview') repaintTrend();
+  const birthForm = document.querySelector('#overviewBirthMonthForm');
+  if (transactionModalOpen || aiImportGuideOpen || budgetEditorOpen || page==='settings' || birthForm) {
+    if (page === 'overview') {
+      // Refresh dividend coverage without replacing the birth month draft.
+      const summary = birthForm && document.querySelector('.overview-summary');
+      if (summary) {
+        const focusedPage = summary.contains(document.activeElement) && document.activeElement.dataset.page;
+        summary.innerHTML = overviewSummary(metrics(), null);
+        for (const button of summary.querySelectorAll('[data-page]')) {
+          button.onclick = () => navigateToPage(button.dataset.page);
+          if (button.dataset.page === focusedPage) button.focus({ preventScroll: true });
+        }
+      }
+      repaintTrend();
+    }
     const status=document.querySelector('.market-as-of');
     if (status) status.textContent=`市場資料：${marketHeaderLabel()}`;
     return;
@@ -887,24 +901,29 @@ function overviewProjection() {
   return projection.currentMonthlyExpense ? projection : null;
 }
 
-function overviewCoverage(dividends, landscape, incomePending) {
+function overviewCoverage(dividends, incomePending) {
   const target = currentMonthlyTarget();
   const avg = incomePending ? null : dividends.avg;
   const hasGoal = target > 0;
   const coverage = avg != null && hasGoal ? avg / target * 100 : null;
   const reached = coverage != null && coverage >= 100;
   const percent = Math.min(coverage ?? 0, 100);
+  // Avoid rounding a near miss up to a summit the user hasn't reached.
+  const nearGoal = coverage != null && !reached && Number(coverage.toFixed(1)) === 100;
+  const label = nearGoal ? '&lt;100%' : coverage == null ? '' : `${Number(coverage.toFixed(1))}%`;
   const pending = !transactions.length ? '待加入持股' : '待同步';
   const period = dividends.elapsedMonths === 1 ? '今年 1 月' : `今年 1 月至 ${dividends.elapsedMonths} 月`;
   const gap = reached ? '每月多出' : '每月還差';
-  const result = coverage == null ? '' : `<span class="goal-difference">${reached ? '已達標 · ' : ''}${gap} <b>${fmt(Math.abs(target - avg))}</b></span>`;
+  const difference = coverage === 100 ? '已達標 · 剛好覆蓋每月生活費'
+    : `${reached ? '已達標 · ' : ''}${gap} <b>${fmt(Math.abs(target - avg))}</b>`;
+  const result = coverage == null ? '' : `<span class="goal-difference">${difference}</span>`;
   return `<section class="blue-goal-card overview-scene${reached ? ' is-reached' : ''}" aria-labelledby="coverage-title">
-    ${landscape}
+    ${coverageLandscape(coverage)}
     <div class="blue-goal-main">
       <h2 id="coverage-title">退休生活費覆蓋率</h2>
-      <strong class="blue-goal-value">${coverage == null ? (hasGoal ? pending : '尚未設定') : `${Number(coverage.toFixed(1))}%`}</strong>
+      <strong class="blue-goal-value">${label || (hasGoal ? pending : '尚未設定')}</strong>
       <p>平均月股息 <b>${fmt(avg)}</b><span>／</span>每月目標 <b>${hasGoal ? fmt(target) : '尚未設定'}</b></p>
-      ${coverage == null ? '' : `<div class="blue-progress" role="progressbar" aria-label="退休生活費覆蓋率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><i style="width:${percent}%"></i></div>`}
+      ${coverage == null ? '' : `<div class="blue-progress" role="progressbar" aria-label="退休生活費覆蓋率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${nearGoal ? percent : percent.toFixed(1)}"><i style="width:${percent}%"></i></div>`}
       <div class="goal-summary">${result}<button type="button" data-page="budget">${hasGoal ? '查看生活預算' : '設定生活預算'} <span aria-hidden="true">→</span></button></div>
       <small>${incomePending ? '持股與配息資料齊全後顯示平均月股息' : `依${period}已發放的股息平均計算`}</small>
     </div>
@@ -986,16 +1005,20 @@ function overviewMetrics(m, projection, { currentYear, yearRows, incomePending }
   </section>`;
 }
 
+function overviewSummary(m, projection) {
+  const currentYear = String(taipeiClock().year);
+  const yearRows = m.div.rows.filter(row => row.basis.startsWith(currentYear));
+  const incomePending = !transactions.length || (!yearRows.length && !dividendForecast().coverageComplete);
+  return `${overviewCoverage(m.div, incomePending)}
+    ${overviewMetrics(m, projection, { currentYear, yearRows, incomePending })}`;
+}
+
 function blueDashboardOverview(m) {
   const onboarding = getOnboardingState();
   const firstVisit = !onboarding.budgetDone && !onboarding.holdingsDone;
-  const landscape = `<img class="overview-landscape" src="${escapeHtml(root.dataset?.landscape || './journey.svg')}" alt="" width="1080" height="600">`;
-  const journey = overviewJourneyCard(onboarding, firstVisit ? landscape : '');
+  const journey = overviewJourneyCard(onboarding, firstVisit ? coverageLandscape(null) : '');
   if (firstVisit) return `${journey}${onboardingPreview()}`;
 
-  const currentYear = String(taipeiClock().year);
-  const yearRows = m.div.rows.filter(row => row.basis.startsWith(currentYear));
-  const incomePending = !onboarding.holdingsDone || (!yearRows.length && !dividendForecast().coverageComplete);
   const projection = onboarding.isComplete ? overviewProjection() : null;
   const snapshot = onboarding.isComplete ? overviewRetirementSnapshot(projection) : '';
   const chart = transactions.length ? `<section class="panel asset-trend-panel" aria-labelledby="asset-trend-title">
@@ -1003,8 +1026,7 @@ function blueDashboardOverview(m) {
     <div id="trendChartMount">${trendChart()}</div>
   </section>` : emptyState();
   return `${journey}<div class="overview-sections">
-    ${overviewCoverage(m.div, landscape, incomePending)}
-    ${overviewMetrics(m, projection, { currentYear, yearRows, incomePending })}
+    <div class="overview-summary">${overviewSummary(m, projection)}</div>
     ${projection ? chart + snapshot : snapshot + chart}
   </div>`;
 }
