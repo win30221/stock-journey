@@ -4219,7 +4219,7 @@
         const summary = birthForm && document.querySelector(".overview-summary");
         if (summary) {
           const focusedPage = summary.contains(document.activeElement) && document.activeElement.dataset.page;
-          summary.innerHTML = overviewSummary(metrics(), null);
+          summary.innerHTML = overviewSummary(metrics());
           for (const button of summary.querySelectorAll("[data-page]")) {
             button.onclick = () => navigateToPage(button.dataset.page);
             if (button.dataset.page === focusedPage) button.focus({ preventScroll: true });
@@ -4494,6 +4494,7 @@
   function navIcon(id) {
     const paths = {
       overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+      upcoming: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
       dividends: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15l2.5 2.5L16 13"/>',
       budget: '<path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h15v8a2 2 0 0 1-2 2H6a3 3 0 0 1-3-3V7"/><path d="M21 13h-4a2 2 0 1 0 0 4h4"/>',
       "retirement-calculator": '<path d="M8 3h8m-6 0v6L4 18a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3l-6-9V3M7 14h10"/>',
@@ -4703,12 +4704,6 @@
   function overviewBirthMonthPrompt() {
     return `<section class="overview-birth-card" aria-labelledby="overview-birth-title"><div class="overview-birth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M6 20v-2a6 6 0 0 1 12 0v2M5 4h14v16H5z"/></svg></div><div class="overview-birth-copy"><p class="eyebrow">完成退休試算</p><h2 id="overview-birth-title">還差一步，就能算出退休時間</h2><p>請輸入出生年月，系統才能換算目前年齡與預估退休年月。</p></div><form id="overviewBirthMonthForm" class="overview-birth-form" novalidate><label for="overviewBirthMonth">出生年月</label><div><input id="overviewBirthMonth" class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" required aria-describedby="overviewBirthHint overviewBirthError"></div><small id="overviewBirthHint">選擇出生年月後會自動開始試算；${personalStorageLabel()}。</small><small id="overviewBirthSaveStatus" role="status">選擇後會自動開始試算。</small><small id="overviewBirthError" class="field-error" role="alert"></small></form></section>`;
   }
-  function overviewProjection() {
-    if (!retirementBirthMonthIsConfirmed()) return null;
-    if (transactions.length && !dividendForecast().coverageComplete) return null;
-    const projection = calculateRetirementProjection(projectionInput());
-    return projection.currentMonthlyExpense ? projection : null;
-  }
   function overviewCoverage(dividends, incomePending) {
     const target = currentMonthlyTarget();
     const avg = incomePending ? null : dividends.avg;
@@ -4744,34 +4739,69 @@
       now: months === 0,
       duration,
       date: projectionYearMonthLabel(projection.retirementMonth),
-      headline: months === 0 ? "現在可退休" : `${projection.targetAge} 歲`
+      headline: months === 0 ? "現在可退休" : `最快 ${projection.targetAge} 歲退休`
     };
   }
-  function overviewRetirementSnapshot(projection = overviewProjection()) {
-    if (!retirementBirthMonthIsConfirmed()) return overviewBirthMonthPrompt();
-    if (!projection) {
-      const forecast = dividendForecast();
-      return transactions.length && !forecast.coverageComplete ? dividendCoverageNotice(forecast) : "";
-    }
-    const timing = overviewRetirementTiming(projection);
-    const found = timing != null;
-    const isRetiredNow = timing?.now;
-    const remainingLabel = !found ? "依目前條件推演至 100 歲，尚未找到可退休年齡。" : isRetiredNow ? "依目前資產、股息與生活費推算，現在開始退休也可支應至 100 歲。" : `距離預估退休時間還有 ${timing.duration}。`;
-    const rawMarker = found ? (projection.targetAge - projection.currentAge) / Math.max(1, 100 - projection.currentAge) * 100 : 100;
-    const markerPercent = Math.max(0, Math.min(100, rawMarker));
-    const status = isRetiredNow ? "現在可退休" : found ? "可支應至 100 歲" : "100 歲前尚未達標";
-    const headline = timing?.headline ?? "需要調整條件";
-    const retirementDate = found ? `約 ${timing.date}` : "提高投入或調整生活費";
-    const timeline = !found ? `<p class="overview-retirement-adjustment">目前資產與投入尚不足以在 100 歲前達成設定條件，可前往完整試算比較不同投入計畫。</p>` : `<div class="overview-retirement-timeline ${isRetiredNow ? "is-now" : ""}" role="img" aria-label="目前 ${projection.currentAge} 歲，${isRetiredNow ? "現在已具備退休條件" : `預估 ${projection.targetAge} 歲可退休`}，試算可支應至 100 歲"><b class="overview-retirement-marker-label" style="left:${markerPercent}%">退休</b><span class="overview-retirement-timeline-fill" style="width:${markerPercent}%"></span><span class="overview-retirement-timeline-dot" style="left:${markerPercent}%"></span><div class="overview-retirement-timeline-labels"><span>現在 · ${projection.currentAge} 歲</span><span>試算終點 · 100 歲</span></div></div>`;
-    const primaryFactLabel = isRetiredNow ? "現在退休時資產" : "退休時預估資產";
-    const primaryFactHint = isRetiredNow ? "以目前持股市值估算" : "含持續投入與報酬";
-    const thirdFact = isRetiredNow ? `<article><span>退休時預估年股息</span><strong>${fmt(projection.projectedAssets * projection.dividendYield)}</strong><small>以目前持股近 12 個月配息推估</small></article>` : `<article><span>目前每月投入</span><strong>${fmt(projection.monthlyContribution)}</strong><small>${projection.monthlyContribution === 0 ? "目前未設定每月投入" : "使用儲存的投入計畫"}</small></article>`;
-    const title = isRetiredNow ? "現在已具備退休條件" : "依目前計畫，你最早可以在";
-    const intro = isRetiredNow ? "依目前資產、股息與生活費推算。" : "已綜合目前資產、股息、生活費與每月投入。";
-    const actionLabel = isRetiredNow ? "查看完整退休試算 →" : "調整試算條件 →";
-    return `<section class="overview-retirement-card ${found ? "is-ready" : "is-behind"} ${isRetiredNow ? "is-retired-now" : ""}" aria-labelledby="overview-retirement-title"><div class="overview-retirement-main"><div class="overview-retirement-heading"><div><p class="eyebrow">退休時間試算</p><h2 id="overview-retirement-title">${title}</h2><p>${intro}</p></div><span class="overview-retirement-status">${status}</span></div><div class="overview-retirement-answer"><strong>${headline}</strong><span>${retirementDate}</span></div><p class="overview-retirement-copy">${remainingLabel}退休後優先以股息支付生活費，不足部分才依設定賣股提領。</p>${timeline}</div><div class="overview-retirement-side"><div class="overview-retirement-facts"><article><span>${primaryFactLabel}</span><strong>${found ? fmt(projection.projectedAssets) : "—"}</strong><small>${found ? primaryFactHint : "目前條件尚未達標"}</small></article><article><span>100 歲預估剩餘</span><strong>${found ? fmt(projection.assetsAtLifeExpectancy) : "—"}</strong><small>${found ? "已扣除生活費提領" : "目前條件尚未達標"}</small></article>${thirdFact}<article><span>提領率上限</span><strong>${(projection.withdrawalRate * 100).toFixed(1)}%</strong><small>股息不足時使用</small></article></div><div class="overview-retirement-actions"><button class="primary" data-page="retirement-calculator">${actionLabel}</button><button class="secondary" data-page="budget">查看生活預算</button></div><details class="overview-assumptions"><summary>查看計算假設</summary><p class="overview-retirement-assumptions">依年化報酬 ${(projection.annualReturnRate * 100).toFixed(1)}%、通膨 ${(projection.inflationRate * 100).toFixed(1)}% 推估；結果僅供規劃參考。</p></details></div></section>`;
+  function overviewRetirementTimeline(projection) {
+    const { currentAge, targetAge, lifeExpectancy } = projection;
+    const percent = (targetAge - currentAge) / (lifeExpectancy - currentAge) * 100;
+    return `<div class="overview-retirement-timeline" style="--retirement-point:${percent}%">
+    <div class="overview-retirement-track" aria-hidden="true"><span></span></div>
+    <div class="overview-retirement-timeline-labels">
+      <span>現在 · ${currentAge} 歲</span><span>試算終點 · ${lifeExpectancy} 歲</span>
+    </div>
+  </div>`;
   }
-  function overviewMetrics(m, projection, { currentYear, yearRows, incomePending }) {
+  function overviewRetirementFacts(projection, timing) {
+    if (!timing) {
+      return [
+        ["目前每月投入", projection.monthlyContribution],
+        ["每月生活費目標", projection.currentMonthlyExpense]
+      ];
+    }
+    return [
+      timing.now ? ["退休時預估年股息", projection.projectedAssets * projection.dividendYield] : ["退休時預估資產", projection.projectedAssets],
+      ["100 歲預估剩餘", projection.assetsAtLifeExpectancy]
+    ];
+  }
+  function overviewRetirementSnapshot() {
+    if (!retirementBirthMonthIsConfirmed()) return overviewBirthMonthPrompt();
+    const forecast = dividendForecast();
+    if (transactions.length && !forecast.coverageComplete) return dividendCoverageNotice(forecast);
+    const projection = calculateRetirementProjection(projectionInput());
+    if (!projection.currentMonthlyExpense) return "";
+    const timing = overviewRetirementTiming(projection);
+    const headline = timing?.headline ?? "尚未達標";
+    const date = timing ? `約 ${timing.date}${timing.duration ? `，還有 ${timing.duration}` : ""}` : "";
+    const facts = overviewRetirementFacts(projection, timing);
+    const actionLabel = timing?.now ? "查看完整退休試算" : "調整試算條件";
+    const basis = timing?.now ? `目前持股市值 ${fmt(projection.projectedAssets)}，年股息依近 12 個月配息估算。` : `依目前持股與每月投入 ${fmt(projection.monthlyContribution)} 推估。`;
+    return `<section class="overview-retirement-card${timing ? "" : " is-behind"}" aria-labelledby="overview-retirement-title">
+    <div class="overview-retirement-main">
+      <div class="overview-retirement-heading">
+        <h2 id="overview-retirement-title">退休時間試算</h2>
+        ${timing ? '<span class="overview-retirement-status">預估可支應至 100 歲</span>' : ""}
+      </div>
+      <div class="overview-retirement-answer"><strong>${headline}</strong></div>
+      ${timing ? `<p>${date}</p>${overviewRetirementTimeline(projection)}` : `
+        <p>依目前條件，100 歲前尚無可退休的時間點。可嘗試提高每月投入或調整生活預算。</p>`}
+    </div>
+    <div class="overview-retirement-side">
+      <dl class="overview-retirement-facts">
+        ${facts.map(([label, amount]) => `<div><dt>${label}</dt><dd>${fmt(amount)}</dd></div>`).join("")}
+      </dl>
+      <div class="overview-retirement-actions">
+        <button type="button" class="primary" data-page="retirement-calculator">${actionLabel} <span aria-hidden="true">→</span></button>
+        <button type="button" class="secondary" data-page="budget">查看生活預算</button>
+      </div>
+      <details class="overview-assumptions">
+        <summary>查看計算假設</summary>
+        <p class="overview-retirement-assumptions">${basis}年化報酬率 ${(projection.annualReturnRate * 100).toFixed(1)}%，通膨率 ${(projection.inflationRate * 100).toFixed(1)}%。退休後優先以股息支付生活費，不足時依設定賣股，提領率上限 ${(projection.withdrawalRate * 100).toFixed(1)}%。${timing ? "剩餘資產已扣除生活費提領。" : ""}試算僅供規劃參考。</p>
+      </details>
+    </div>
+  </section>`;
+  }
+  function overviewMetrics(m, { currentYear, yearRows, incomePending }) {
     const syncSummary = marketSyncSummary(), priceCount = m.holdings.filter((item) => item.last).length, allPrices = Boolean(m.holdings.length) && priceCount === m.holdings.length;
     const paidThisYear = yearRows.filter((row) => !isUpcomingDividend(row)).reduce((sum, row) => sum + row.amount, 0);
     const upcomingThisYear = yearRows.filter(isUpcomingDividend).reduce((sum, row) => sum + row.amount, 0);
@@ -4780,7 +4810,6 @@
     const marketValueLabel = allPrices ? "目前持股市值" : priceCount ? "估算持股市值" : "持股成本";
     const marketChangeLabel = !priceCount ? "尚無收盤價；同步後顯示市值" : !allPrices ? `${priceCount}/${m.holdings.length} 檔使用收盤價，其餘暫以成本估算` : marketChange == null ? "尚無外部投入可比較" : `投入成果 ${marketChange >= 0 ? "+" : "−"}${fmt(Math.abs(marketChange))}（${fmtReturnPercent(marketChangeRate)}）`;
     const marketValueHint = allPrices ? `採用截至 ${escapeHtml(syncSummary.latestDate || "最近交易日")} 的收盤價` : priceCount ? "此為混合收盤價與成本的估算值" : "目前只顯示交易取得成本，不代表市場價值";
-    const timing = projection && overviewRetirementTiming(projection);
     const incomeHint = transactions.length ? "待補齊配息資料" : "待加入持股";
     return `<section class="blue-kpis" aria-label="投資摘要">
     <article>
@@ -4792,41 +4821,36 @@
     <article>
       <h2>${navIcon("dividends")}${currentYear} 年已入帳股息</h2>
       <strong>${incomePending ? "—" : fmt(paidThisYear)}</strong>
-      <small>${incomePending ? incomeHint : projection ? `今年預計再入帳 ${fmt(upcomingThisYear)}` : "不含尚未發放項目"}</small>
+      <small>${incomePending ? incomeHint : "不含尚未發放項目"}</small>
     </article>
-    ${projection ? `<article>
-      <h2>${navIcon("retirement-calculator")}預估最早退休</h2>
-      <strong>${timing?.headline ?? "尚未達標"}</strong>
-      <small>${timing ? timing.date : "依目前條件推算至 100 歲"}</small>
-      ${timing ? `<small>${timing.now ? "預估可支應至 100 歲" : `還有 ${timing.duration}`}</small>` : ""}
-    </article>` : `<article>
-      <h2>${navIcon("retirement-calculator")}${currentYear} 年預計再入帳</h2>
+    <article>
+      <h2>${navIcon("upcoming")}${currentYear} 年預計再入帳</h2>
       <strong>${incomePending ? "—" : fmt(upcomingThisYear)}</strong>
       <small>${incomePending ? incomeHint : "已公告、尚未發放"}</small>
-    </article>`}
+    </article>
   </section>`;
   }
-  function overviewSummary(m, projection) {
+  function overviewSummary(m) {
     const currentYear = String(taipeiClock().year);
     const yearRows = m.div.rows.filter((row) => row.basis.startsWith(currentYear));
     const incomePending = !transactions.length || !yearRows.length && !dividendForecast().coverageComplete;
     return `${overviewCoverage(m.div, incomePending)}
-    ${overviewMetrics(m, projection, { currentYear, yearRows, incomePending })}`;
+    ${overviewMetrics(m, { currentYear, yearRows, incomePending })}`;
   }
   function blueDashboardOverview(m) {
     const onboarding = getOnboardingState();
     const firstVisit = !onboarding.budgetDone && !onboarding.holdingsDone;
     const journey = overviewJourneyCard(onboarding, firstVisit ? coverageLandscape(null) : "");
     if (firstVisit) return `${journey}${onboardingPreview()}`;
-    const projection = onboarding.isComplete ? overviewProjection() : null;
-    const snapshot = onboarding.isComplete ? overviewRetirementSnapshot(projection) : "";
+    const snapshot = onboarding.isComplete ? overviewRetirementSnapshot() : "";
     const chart = transactions.length ? `<section class="panel asset-trend-panel" aria-labelledby="asset-trend-title">
     <div class="panel-title trend-heading"><h2 id="asset-trend-title">資產走勢</h2></div>
     <div id="trendChartMount">${trendChart()}</div>
   </section>` : emptyState();
     return `${journey}<div class="overview-sections">
-    <div class="overview-summary">${overviewSummary(m, projection)}</div>
-    ${projection ? chart + snapshot : snapshot + chart}
+    <div class="overview-summary">${overviewSummary(m)}</div>
+    ${snapshot}
+    ${chart}
   </div>`;
   }
   function projectionInput(overrides = {}) {

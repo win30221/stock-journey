@@ -1,9 +1,6 @@
 .operation-error { padding: 16px; color: var(--red); background: var(--red-soft); border: 1px solid var(--red-line); border-radius: var(--radius); font-size: .9375rem; }
 .operation-error button { min-height: 44px; margin: 8px 0 0 12px; }
 .settings-save-status { margin: 16px 0 0; color: var(--muted); font-size: .875rem; }
-.overview-assumptions { margin-top: 14px; }
-.overview-assumptions summary { min-height: 44px; padding: 10px 0; color: var(--blue-strong); font-size: .875rem; cursor: pointer; }
-.overview-assumptions .overview-retirement-assumptions { font-size: .8125rem; }
 
 * { box-sizing: border-box; }
 html { min-width: 320px; background: var(--canvas); }
@@ -415,44 +412,124 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
 .overview-birth-form small { color: var(--muted); font-size: .75rem; line-height: 1.4; }
 .overview-birth-form .field-error:not(:empty) { color: var(--red); }
 .overview-retirement-card {
+  container-type: inline-size;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(330px, .75fr);
-  margin-bottom: 12px;
-  overflow: hidden;
+  grid-template-columns: minmax(0, 1.3fr) minmax(min(320px, 100%), 1fr);
   background: var(--card);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
   border-radius: var(--radius);
+  overflow: hidden;
 }
 .overview-retirement-main { min-width: 0; padding: 22px 24px; }
-.overview-retirement-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-.overview-retirement-heading h2 { margin-bottom: 5px; font-size: 1.08rem; }
-.overview-retirement-heading p:last-child, .overview-retirement-copy { margin: 0; color: var(--muted); font-size: .75rem; }
-.overview-retirement-status { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 5px 9px; color: var(--success); background: var(--success-soft); border: 1px solid var(--success-line); border-radius: 999px; font-size: .75rem; font-weight: 800; white-space: nowrap; }
-.overview-retirement-status::before { width: 6px; height: 6px; background: var(--success); border-radius: 50%; content: ""; }
-.overview-retirement-card.is-behind { border-color: var(--gold-line); }
-.overview-retirement-card.is-behind .overview-retirement-status { color: var(--orange); background: var(--gold-soft); border-color: var(--gold-line); }
-.overview-retirement-card.is-behind .overview-retirement-status::before { background: var(--orange); }
-.overview-retirement-card.is-behind .overview-retirement-answer strong { color: var(--orange); }
-.overview-retirement-answer { display: flex; align-items: baseline; gap: 13px; margin: 24px 0 7px; }
-.overview-retirement-answer strong { color: var(--blue-strong); font-size: clamp(2.35rem, 4.5vw, 3.5rem); line-height: .95; letter-spacing: -.065em; }
-.overview-retirement-answer span { color: var(--ink); font-size: .86rem; font-weight: 750; }
-.overview-retirement-timeline { position: relative; height: 54px; margin: 23px 0 8px; }
-.overview-retirement-timeline::before { position: absolute; top: 23px; right: 0; left: 0; height: 7px; background: var(--line); border-radius: 99px; content: ""; }
-.overview-retirement-marker-label { position: absolute; top: 0; color: var(--blue-strong); font-size: .75rem; line-height: 1.3; transform: translateX(-50%); white-space: nowrap; }
-.overview-retirement-timeline.is-now .overview-retirement-marker-label { transform: none; }
-.overview-retirement-timeline-fill { position: absolute; top: 23px; left: 0; height: 7px; background: linear-gradient(90deg, #60a5fa, var(--blue)); border-radius: 99px; }
-.overview-retirement-timeline-dot { position: absolute; top: 17px; width: 19px; height: 19px; background: var(--blue); border: 4px solid var(--card); border-radius: 50%; box-shadow: 0 0 0 2px #93c5fd; transform: translateX(-50%); }
-.overview-retirement-timeline-labels { position: absolute; top: 39px; right: 0; left: 0; display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
-.overview-retirement-adjustment { margin: 18px 0 0; padding: 11px 13px; color: var(--orange); background: var(--gold-soft); border: 1px solid var(--gold-line); border-radius: var(--control-radius); font-size: .75rem; }
-.overview-retirement-side { display: grid; align-content: center; gap: 15px; padding: 22px 24px; background: var(--blue-soft); border-left: 1px solid var(--highlight); }
-.overview-retirement-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.overview-retirement-facts article { min-width: 0; padding: 11px 12px; background: var(--card); border: 1px solid var(--highlight); border-radius: var(--control-radius); }
-.overview-retirement-facts span, .overview-retirement-facts small { display: block; color: var(--muted); font-size: .75rem; }
-.overview-retirement-facts strong { display: block; margin: 5px 0 2px; overflow-wrap: anywhere; font-size: .94rem; letter-spacing: -.02em; }
-.overview-retirement-actions { display: flex; gap: 8px; }
-.overview-retirement-actions .primary { flex: 1; }
-.overview-retirement-assumptions { margin: 0; color: var(--subtle); font-size: .75rem; line-height: 1.45; }
+.overview-retirement-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.overview-retirement-heading h2 { font-size: 1.1rem; }
+.overview-retirement-status {
+  padding: 3px 9px;
+  color: var(--success);
+  background: var(--success-soft);
+  border: 1px solid var(--success-line);
+  border-radius: 99px;
+  font-size: .75rem;
+  font-weight: 700;
+}
+.overview-retirement-answer {
+  margin: 15px 0 6px;
+  color: var(--blue-strong);
+  font-size: clamp(1.85rem, 4cqi, 2.6rem);
+  letter-spacing: -.04em;
+  line-height: 1.2;
+}
+.overview-retirement-main p { margin: 0; color: var(--body-text); font-size: .9rem; }
+.overview-retirement-card.is-behind .overview-retirement-answer { color: var(--orange); }
+.overview-retirement-timeline { margin-top: 23px; }
+.overview-retirement-track {
+  position: relative;
+  height: 6px;
+  margin-inline: 7px;
+  border-radius: 99px;
+  background: var(--line);
+}
+.overview-retirement-track span {
+  display: block;
+  width: var(--retirement-point);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+}
+.overview-retirement-track::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: var(--retirement-point);
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  background: var(--blue);
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--blue);
+}
+.overview-retirement-timeline-labels {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.overview-retirement-side {
+  min-width: 0;
+  padding: 20px 24px 8px;
+  background: var(--blue-wash);
+  border-left: 1px solid var(--line);
+}
+.overview-retirement-facts { margin: 0 0 16px; display: grid; gap: 10px; }
+.overview-retirement-facts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 10px;
+  flex-wrap: wrap;
+}
+.overview-retirement-facts dt { font-size: .875rem; color: var(--body-text); }
+.overview-retirement-facts dd { margin: 0; font-size: 1.125rem; font-weight: 750; overflow-wrap: anywhere; }
+.overview-retirement-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.overview-retirement-actions .primary { flex: 1 0 auto; }
+.overview-assumptions summary {
+  width: fit-content;
+  min-height: 44px;
+  padding: 11px 0;
+  color: var(--blue-strong);
+  font-size: .875rem;
+  cursor: pointer;
+}
+.overview-retirement-assumptions { margin: 0 0 10px; color: var(--body-text); font-size: .875rem; line-height: 1.7; }
+@container (min-width: 681px) and (max-width: 820px) {
+  .overview-retirement-main, .overview-retirement-side { padding-inline: 16px; }
+  .overview-retirement-actions button { padding-inline: 8px; }
+}
+@container (max-width: 680px) {
+  .overview-retirement-main, .overview-retirement-side { grid-column: 1 / -1; padding: 18px; }
+  .overview-retirement-side { border: 0; border-top: 1px solid var(--line); padding-bottom: 5px; }
+  .overview-retirement-heading { gap: 6px 10px; }
+  .overview-retirement-heading h2 { font-size: 1rem; }
+  .overview-retirement-answer { margin-top: 12px; }
+  .overview-retirement-timeline { margin-top: 18px; }
+  .overview-retirement-facts { gap: 6px; margin-bottom: 12px; }
+  .overview-retirement-actions button { padding-inline: 10px; }
+}
+@container (max-width: 350px) {
+  .overview-retirement-main, .overview-retirement-side { padding-inline: 14px; }
+  .overview-retirement-facts dd { font-size: 1rem; }
+  .overview-retirement-actions button { font-size: .8125rem; padding-inline: 7px; }
+  .overview-retirement-actions .secondary { flex: 1 0 auto; }
+}
+
 
 
 .metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
@@ -1170,8 +1247,6 @@ td small { display: block; margin-top: 2px; color: var(--subtle); font-size: .75
   .metrics { grid-template-columns: repeat(3, 1fr); }
   .overview-birth-card { grid-template-columns: 44px minmax(0, 1fr); }
   .overview-birth-form { grid-column: 2; }
-  .overview-retirement-card { grid-template-columns: 1fr; }
-  .overview-retirement-side { border-top: 1px solid var(--highlight); border-left: 0; }
   .budget-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .projection-layout { grid-template-columns: 310px minmax(0,1fr); }
   .projection-source-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -1226,7 +1301,6 @@ td small { display: block; margin-top: 2px; color: var(--subtle); font-size: .75
   .header-actions button { flex: 1; min-height: 44px; }
   .notice { display: block; }
   .notice button { min-height: 44px; margin: 6px 0 0; padding: 0; }
-  .overview-retirement-main, .overview-retirement-side { padding: 20px; }
   .journey-tasks { grid-template-columns: 1fr; }
   .journey-task { grid-template-columns: 32px minmax(0, 1fr); gap: 10px; }
   .journey-task button { grid-column: 2; justify-self: start; min-height: 44px; margin-top: 4px; }
@@ -1333,14 +1407,6 @@ td small { display: block; margin-top: 2px; color: var(--subtle); font-size: .75
   .overview-birth-form > div { grid-template-columns: 1fr; }
   .projection-form-grid .birth-month-input { width: 100%; }
   .overview-birth-form input, .overview-birth-form button { min-height: 44px; }
-  .overview-retirement-heading { display: grid; gap: 10px; }
-  .overview-retirement-status { justify-self: start; }
-  .overview-retirement-answer { align-items: flex-end; flex-wrap: wrap; margin-top: 20px; }
-  .overview-retirement-timeline { height: 54px; }
-  .overview-retirement-timeline-labels { font-size: .75rem; }
-  .overview-retirement-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .overview-retirement-actions { display: grid; }
-  .overview-retirement-actions button { width: 100%; min-height: 44px; }
   .trend-navigator-wrap { display: block; margin: 12px 22px 0; padding-top: 12px; }
   .trend-navigator { height: 48px; }
   .navigator-handle { width: 44px; height: 48px; }
@@ -1907,7 +1973,7 @@ header.has-account > div:first-child { min-width: 0; }
   .overview-sections .asset-trend-panel { padding-block: 16px; }
 }
 @media (max-width: 360px) {
-  .blue-kpis, .overview-retirement-facts { grid-template-columns: minmax(0, 1fr); }
+  .blue-kpis { grid-template-columns: minmax(0, 1fr); }
   .blue-kpis article:not(:first-child) svg { display: block; }
   .blue-goal-main p span { display: block; height: 2px; visibility: hidden; grid-column: 1 / -1; }
   .blue-goal-main p { display: grid; grid-template-columns: auto 1fr; }

@@ -90,6 +90,31 @@ test('retirement screens distinguish incomplete dividend history from a verified
   assert.match(f.run('retirementCalculatorPage()'),/id="projectionDividendAmount">0 元/);
 });
 
+test('overview shows one retirement result and switches the two facts when the plan cannot fund retirement', t => {
+  const {run} = createAppFixture(t);
+  run(`
+    settingsStore.replace({...createDefaultSettings(), retirementBirthMonth:'1986-09',
+      retirementBirthMonthConfirmed:true, retirementMonthlyContribution:0, retirementWithdrawalRate:0});
+    budgetPlans=[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}];
+    budgetItems=[{id:'rent',planId:'default',name:'房租',bucket:'NEED',isActive:true,calculationMode:'RECURRING',
+      occurrenceAmount:10000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-09'}];
+    transactions=[{id:'buy',date:'2026-01-02',symbol:'0050',quantity:200000,price:70,fee:0,acquisitionType:'MANUAL_BUY'}];
+    marketCaches=[{symbol:'0050',prices:[{date:'2026-09-04',close:75}],
+      dividends:[{cash:3,exDate:'2026-02-03',paymentDate:'2026-02-10'}],
+      dividendCoverageFrom:'2025-01-01',dividendCheckedThrough:'2026-09-07',splitCheckedThrough:'2026-09-07'}];
+  `);
+  const now = run('blueDashboardOverview(metrics())');
+  assert.equal(now.match(/現在可退休/g)?.length, 1);
+  assert.match(now, /退休時預估年股息<\/dt><dd>600,000 元/);
+  assert.match(now, /100 歲預估剩餘/);
+  assert.match(now, /提領率上限 0.0%/);
+  run('marketCaches=[{...marketCaches[0], dividends:[]}]');
+  const behind = run('overviewRetirementSnapshot()');
+  assert.match(behind, /尚未達標/);
+  assert.match(behind, /每月生活費目標<\/dt><dd>10,000 元/);
+  assert.doesNotMatch(behind, /100 歲預估剩餘|預估可支應|overview-retirement-timeline/);
+});
+
 test('background market refresh preserves a transaction draft',t=>{
   const f=createAppFixture(t);
   f.run("let renders=0;render=()=>renders++;transactionModalOpen=true;refreshMarketView();");
