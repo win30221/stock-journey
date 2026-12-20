@@ -853,6 +853,10 @@ test('the overview route ends at the flag and the light reaches it only at the g
   await page.goto('about:blank');
   for (const coverage of [75, 99, 100, 150]) {
     await page.setContent(coverageLandscape(coverage));
+    const flag = page.locator('.trail-flag');
+    const color = await flag.locator('path[fill]:not([fill="none"])').evaluate(el => getComputedStyle(el).fill);
+    assert.equal(color, 'rgb(255, 179, 67)', 'the flag stays orange after reaching the summit');
+    assert.equal(await flag.locator('path[stroke="white"]').count(), coverage >= 100 ? 1 : 0);
     const distances = await page.evaluate(() => {
       const pole = document.querySelector('.trail-flag path');
       const base = pole.getPointAtLength(0).matrixTransform(pole.getCTM());

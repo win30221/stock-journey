@@ -159,7 +159,7 @@
     </g>` : ""}
     ${stage >= 4 ? `<g class="trail-flag" transform="translate(${summitPoint.join(" ")})">
       <path stroke="var(--trail-pole)" stroke-width="3" d="M0 0v-54"/>
-      <path fill="${reached ? "#ff6141" : "#ffb343"}" d="M1-52C15-60 21-42 38-48L29-38 38-28C20-23 16-38 1-31Z"/>
+      <path fill="#ffb343" d="M1-52C15-60 21-42 38-48L29-38 38-28C20-23 16-38 1-31Z"/>
       <circle cy="-55" r="3" fill="#ffc966"/>
       ${reached ? '<path fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m8-44 5 5 9-7"/>' : ""}
     </g>` : ""}
