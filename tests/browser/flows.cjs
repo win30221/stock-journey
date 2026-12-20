@@ -196,6 +196,68 @@ test('eight routes share the page shell and keep mobile navigation and content w
   assert.equal(await community.count(), 0);
 });
 
+test('retirement chart keeps its selected year and readable details across themes, widths and recalculations', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    settings:[{...createDefaultSettings(), retirementBirthMonth:'1992-02', retirementBirthMonthConfirmed:true,
+      retirementMonthlyContribution:30000, retirementWithdrawalRate:4}],
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}],
+    budgetItems:[{id:'rent',planId:'default',sortOrder:0,name:'房租',bucket:'NEED',isActive:true,
+      calculationMode:'RECURRING',occurrenceAmount:18000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-12'}],
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#retirement-calculator');
+  const answer = page.locator('.projection-hero');
+  const chart = page.locator('#projectionRetirementChart');
+  const readout = page.locator('#projectionTooltip');
+  const table = page.locator('.chart-data-scroll');
+  await chart.waitFor();
+  assert.match(await answer.innerText(), /距今 .*年 2 個月/);
+  assert.match(await readout.innerText(), /30,000 元/);
+  await page.locator('.chart-data-table summary').click();
+  assert.equal(await table.locator('tbody tr').count(), 67);
+  await chart.press('End');
+  await page.getByRole('button',{name:'上一年',exact:true}).click();
+  for (const width of [1360,1024,805,390,320]) {
+    await page.setViewportSize({width,height:850});
+    const colorScheme = width === 390 || width === 1024 ? 'dark' : 'light';
+    await page.emulateMedia({colorScheme});
+    await page.locator('html[data-theme="'+colorScheme+'"]').waitFor();
+    await page.waitForFunction(() => {
+      const svg = document.querySelector('.projection-chart-svg');
+      return svg.viewBox.baseVal.width === svg.clientWidth;
+    });
+    assert.match(await readout.innerText(), /99 歲/);
+    assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await chart.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const labels = [...el.querySelectorAll('svg text')].map(label => label.getBoundingClientRect());
+      return labels.every(box => box.left >= rect.left && box.right <= rect.right);
+    }), 'chart labels fit at '+width);
+  }
+  await page.locator('[name="otherMonthlyIncome"]').fill('100000');
+  assert.match(await answer.innerText(), /現在可退休/);
+  assert.ok(await table.isVisible());
+  assert.match(await readout.innerText(), /99 歲/);
+  await page.locator('.projection-jump').click();
+  assert.ok(await answer.evaluate(el => el === document.activeElement));
+  await page.locator('[name="otherMonthlyIncome"]').fill('0');
+  await page.locator('.projection-assumptions summary').click();
+  await page.locator('[name="withdrawalRate"]').fill('0');
+  assert.match(await answer.innerText(), /100 歲前尚未達標/);
+  assert.equal(await chart.locator('.projection-retirement-label').count(), 0);
+  await chart.press('Home');
+  await page.getByRole('button',{name:'下一年',exact:true}).click();
+  assert.match(await readout.innerText(), /35 歲/);
+  assert.match(await readout.innerText(), /60,000 元/);
+});
+
+
 test('the retirement projection shortcut opens and focuses budget inflation settings', async t => {
   const page = await newPage(t);
   await page.goto(origin+'/dist-local/#retirement-calculator');

@@ -451,90 +451,143 @@
   }
 
   // js/components/projection-chart.js
-  function projectionLinePath(rows, key, maximum, totalCount = rows.length, width = 1e3, height = 250) {
-    const left = 70, right = 24, top = 18, bottom = 42, plotWidth = width - left - right, plotHeight = height - top - bottom;
-    return rows.map((row, index) => `${index ? "L" : "M"}${(left + index * plotWidth / Math.max(1, totalCount - 1)).toFixed(1)},${(top + plotHeight - Number(row[key]) / maximum * plotHeight).toFixed(1)}`).join(" ");
-  }
   function projectionTooltip(row, projection) {
     if (!row) return "";
     const retired = row.phase === "retirement", starting = row.phase === "retirement-start", phase = retired ? "退休生活" : starting ? "開始退休" : "累積資產";
-    const values = retired ? [["本期預估股息", fmt(row.annualDividend)], ["賣股提領", fmt(row.fundedWithdrawal)], ["實際提領率", row.actualWithdrawalRate ? `${(row.actualWithdrawalRate * 100).toFixed(1)}%` : "0%"], ["未支應缺口", fmt(row.shortfall)]] : starting ? [["退休起點資產", fmt(row.assets)], ["預估年股息", fmt(row.assets * projection.dividendYield)], ["賣股提領上限", fmt(row.assets * projection.withdrawalRate)], ["退休所需資產", row.targetAssets == null ? "—" : fmt(row.targetAssets)]] : [["本期投入", fmt(row.annualContribution)], ["當年月生活費估算", fmt(row.monthlyExpense)], ["當年退休目標", fmt(row.targetAssets)]];
+    const contribution = row.periodMonths ? ["本期投入", fmt(row.annualContribution)] : ["預計每月投入", fmt(projection.monthlyContribution)];
+    const values = retired ? [["本期預估股息", fmt(row.annualDividend)], ["賣股提領", fmt(row.fundedWithdrawal)], ["實際提領率", row.actualWithdrawalRate ? `${(row.actualWithdrawalRate * 100).toFixed(1)}%` : "0%"], ["未支應缺口", fmt(row.shortfall)]] : starting ? [["退休起點資產", fmt(row.assets)], ["預估年股息", fmt(row.assets * projection.dividendYield)], ["賣股提領上限", fmt(row.assets * projection.withdrawalRate)], ["退休所需資產", row.targetAssets == null ? "—" : fmt(row.targetAssets)]] : [contribution, ["預估月生活費", fmt(row.monthlyExpense)], ["當年退休目標", fmt(row.targetAssets)]];
     return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ""} </small><div>${values.map(([label, value]) => `<span>${label}<em>${value}</em></span>`).join("")}</div>`;
   }
   function projectionDataTable(projection) {
-    return `<details class="chart-data-table"><summary>查看逐年試算明細</summary><div class="chart-data-scroll" tabindex="0" role="region" aria-label="逐年退休試算資料，可捲動"><table><caption>與上方圖表相同的年度推估；金額單位為 TWD。</caption><thead><tr><th scope="col">年份／年齡</th><th scope="col">階段</th><th scope="col">預估資產</th><th scope="col">月生活費</th></tr></thead><tbody>${projection.series.map((row) => `<tr><th scope="row">${row.month}／${row.age} 歲${row.periodMonths ? `（${row.periodMonths} 個月）` : ""}</th><td>${row.phase === "retirement" ? "退休生活" : row.phase === "retirement-start" ? "開始退休" : "累積資產"}</td><td>${fmt(row.assets)}</td><td>${fmt(row.monthlyExpense)}</td></tr>`).join("")}</tbody></table></div></details>`;
+    return `<details class="chart-data-table"><summary>查看逐年試算明細</summary><div class="chart-data-scroll" tabindex="0" role="region" aria-label="逐年退休試算資料，可捲動"><table><caption>逐年推估，金額以新台幣計。</caption><thead><tr><th scope="col">年份／年齡</th><th scope="col">階段</th><th scope="col">預估資產</th><th scope="col">月生活費</th></tr></thead><tbody>${projection.series.map((row) => `<tr><th scope="row">${row.month}／${row.age} 歲${row.periodMonths ? `（${row.periodMonths} 個月）` : ""}</th><td>${row.phase === "retirement" ? "退休生活" : row.phase === "retirement-start" ? "開始退休" : "累積資產"}</td><td data-label="預估資產">${fmt(row.assets)}</td><td data-label="月生活費">${fmt(row.monthlyExpense)}</td></tr>`).join("")}</tbody></table></div></details>`;
   }
   function projectionChart(projection) {
-    const rows = projection.series, targetRows = rows.filter((row) => row.targetAssets != null), maximum = Math.max(1, ...rows.map((row) => row.assets), ...targetRows.map((row) => row.targetAssets)) * 1.08;
-    const assetPath = projectionLinePath(rows, "assets", maximum), targetPath = projectionLinePath(targetRows, "targetAssets", maximum, rows.length), retirementIndex = projection.targetAge == null ? -1 : rows.findIndex((row) => row.age === projection.targetAge), retirementX = retirementIndex < 0 ? null : 70 + retirementIndex * 906 / Math.max(1, rows.length - 1), initialRow = rows[0];
-    const tickRows = rows.map((row, index) => ({ row, index })).filter(({ row, index }) => index === 0 || row.age === 100 || row.age % 10 === 0);
-    const ticks = tickRows.map(({ row, index }) => {
-      const x = 70 + index * 906 / Math.max(1, rows.length - 1), anchor = index === 0 ? "start" : row.age === 100 ? "end" : "middle";
-      return `<text x="${x.toFixed(1)}" y="238" text-anchor="${anchor}">${row.age} 歲</text>`;
-    }).join("");
-    const retirementRow = retirementIndex < 0 ? null : rows[retirementIndex], retirementY = retirementRow == null ? null : 18 + 190 - Number(retirementRow.assets) / maximum * 190;
-    const retirementMarkup = retirementX == null ? "" : `<line class="projection-retirement-line" x1="${retirementX.toFixed(1)}" x2="${retirementX.toFixed(1)}" y1="43" y2="208"/><g class="projection-retirement-label" transform="translate(${retirementX.toFixed(1)},18)"><rect x="-25" y="-11" width="50" height="22" rx="11"/><text text-anchor="middle" y="4">可退休</text></g><circle class="projection-retirement-dot" cx="${retirementX.toFixed(1)}" cy="${retirementY.toFixed(1)}" r="5"/>`;
-    const retirementLegend = retirementX == null ? "" : '<span><i class="retirement"></i>開始退休</span>';
-    const aria = projection.targetAge == null ? `${projection.currentAge} 歲至 100 歲的資產推估，目前條件尚未找到可退休年齡` : `${projection.currentAge} 歲至 100 歲的資產推估，預估最早可在 ${projection.targetAge} 歲退休`;
-    return `<div class="projection-chart-head"><div><h2>退休前後資產變化</h2><p>點按圖表或使用左右方向鍵查看年度；也可展開下方明細。</p></div><div class="projection-legend" aria-label="圖例"><span><i></i>預估資產</span><span><i class="target"></i>退休目標</span>${retirementLegend}</div></div><div class="projection-chart-stage" id="projectionRetirementChart" tabindex="0" aria-label="${aria}"><svg class="projection-chart-svg" viewBox="0 0 1000 250" aria-hidden="true"><g class="projection-grid"><line x1="70" x2="976" y1="18" y2="18"/><line x1="70" x2="976" y1="81" y2="81"/><line x1="70" x2="976" y1="145" y2="145"/><line x1="70" x2="976" y1="208" y2="208"/></g>${retirementMarkup}<path class="projection-target-line" d="${targetPath}"/><path class="projection-asset-line" d="${assetPath}"/><g class="projection-chart-focus" id="projectionChartFocus"><line class="projection-crosshair" x1="70" x2="70" y1="18" y2="208"/><circle class="projection-focus-dot" cx="70" cy="208" r="5"/></g><g class="projection-axis">${ticks}<text x="62" y="22" text-anchor="end">${compact(maximum)}</text><text x="62" y="212" text-anchor="end">0</text></g></svg><div class="projection-tooltip" id="projectionTooltip" role="status">${projectionTooltip(initialRow, projection)}</div></div>${projectionDataTable(projection)}`;
+    const found = projection.targetAge != null;
+    const aria = `${projection.currentAge} 歲至 100 歲的資產推估，` + (found ? `預估最早可在 ${projection.targetAge} 歲退休` : "目前條件尚未找到可退休年齡");
+    const hasTarget = projection.series.some((row, i) => i > 0 && row.targetAssets != null);
+    return `<div class="projection-chart-head">
+    <h2>退休前後資產變化</h2>
+    <div class="projection-legend" aria-label="圖例">
+      <span><i></i>預估資產</span>
+      ${hasTarget ? '<span><i class="target"></i>退休目標</span>' : ""}
+      ${found ? '<span><i class="retirement"></i>開始退休</span>' : ""}
+    </div>
+  </div>
+  <p class="projection-instructions" id="projectionHelp">點按曲線或用左右方向鍵查看各年資料。</p>
+  <div class="projection-chart-stage" id="projectionRetirementChart" tabindex="0" aria-label="${aria}" aria-describedby="projectionHelp">
+    <svg class="projection-chart-svg" aria-hidden="true"></svg>
+  </div>
+  <div class="projection-year">
+    <div class="projection-year-controls">
+      <button type="button" class="secondary" data-year-step="-1" aria-label="上一年">‹</button>
+      <button type="button" class="secondary" data-year-step="1" aria-label="下一年">›</button>
+    </div>
+    <div class="projection-tooltip" id="projectionTooltip" role="status">${projectionTooltip(projection.series[0], projection)}</div>
+  </div>
+  ${projectionDataTable(projection)}`;
   }
   function compact(value) {
-    return `${(value / 1e4).toLocaleString("zh-TW", { maximumFractionDigits: value < 1e6 ? 0 : 1 })}萬`;
+    const [unit, suffix] = value >= 1e12 ? [1e12, "兆"] : value >= 1e8 ? [1e8, "億"] : value >= 1e4 ? [1e4, "萬"] : [1, ""];
+    return (value / unit).toLocaleString("zh-TW", { maximumSignificantDigits: 3 }) + suffix;
   }
-  function bindProjectionChart(projection, scope = document) {
-    const stage = scope.querySelector("#projectionRetirementChart"), focus = scope.querySelector("#projectionChartFocus"), tooltip = scope.querySelector("#projectionTooltip");
-    if (!stage || !focus || !tooltip) return;
-    const maximum = Math.max(1, ...projection.series.map((row) => row.assets), ...projection.series.map((row) => row.targetAssets || 0)) * 1.08;
+  function drawProjection(svg, rows, width) {
+    const top = 38, bottom = 224, right = width - 12;
+    const maximum = Math.max(1, ...rows.map((row) => Math.max(row.assets, row.targetAssets || 0)));
+    const left = Math.max(42, ...[1, 0.75, 0.5, 0.25].map((part) => compact(maximum * part).length * 8 + 15));
+    const step = (right - left) / Math.max(1, rows.length - 1);
+    const x = (index) => left + index * step;
+    const y = (value) => bottom - value / maximum * (bottom - top);
+    const path = (key) => rows.map((row, i) => {
+      if (row[key] == null) return "";
+      const command = rows[i - 1]?.[key] == null ? "M" : "L";
+      return `${command}${x(i).toFixed(1)},${y(row[key]).toFixed(1)}`;
+    }).join(" ");
+    const grid = [0, 0.25, 0.5, 0.75, 1].map((part) => {
+      const value = maximum * part;
+      return `<line x1="${left}" x2="${right}" y1="${y(value)}" y2="${y(value)}"/>
+      <text x="${left - 8}" y="${y(value) + 4}" text-anchor="end">${compact(value)}</text>`;
+    }).join("");
+    const interval = step * 10 < 52 ? 20 : 10;
+    const ticks = rows.map((row, i) => {
+      const end = i === rows.length - 1;
+      if (i && !end && (row.age % interval || x(i) - left < 56 || right - x(i) < 60)) return "";
+      return `<text x="${x(i)}" y="250" text-anchor="${!i ? "start" : end ? "end" : "middle"}">${row.age} 歲</text>`;
+    }).join("");
+    const start = rows.findIndex((row) => row.phase === "retirement-start");
+    const labelX = Math.min(width - 41, Math.max(41, x(start)));
+    const retirement = start < 0 ? "" : `<line class="projection-retirement-line" x1="${x(start)}" x2="${x(start)}" y1="28" y2="${bottom}"/>
+    <g class="projection-retirement-label" transform="translate(${labelX},14)">
+      <rect x="-40" y="-13" width="80" height="26" rx="8"/>
+      <text text-anchor="middle" y="4">${rows[start].age} 歲退休</text>
+    </g>
+    <circle class="projection-retirement-dot" cx="${x(start)}" cy="${y(rows[start].assets)}" r="4"/>`;
+    const assets = path("assets");
+    svg.setAttribute("viewBox", `0 0 ${width} 260`);
+    svg.innerHTML = `<g class="projection-grid">${grid}${ticks}</g>
+    <path class="projection-area" d="${assets} L${right},${bottom} L${left},${bottom} Z"/>
+    <path class="projection-target-line" d="${path("targetAssets")}"/>
+    <path class="projection-asset-line" d="${assets}"/>
+    ${retirement}
+    <line class="projection-crosshair" y1="${top}" y2="${bottom}"/>
+    <circle class="projection-focus-dot" r="5"/>`;
+    const line = svg.querySelector(".projection-crosshair");
+    const dot = svg.querySelector(".projection-focus-dot");
+    return {
+      indexAt: (offset) => Math.round((offset - left) / step),
+      mark(index) {
+        line.setAttribute("x1", x(index));
+        line.setAttribute("x2", x(index));
+        dot.setAttribute("cx", x(index));
+        dot.setAttribute("cy", y(rows[index].assets));
+      }
+    };
+  }
+  function bindProjectionChart(projection, scope = document, selected = 0) {
+    const stage = scope.querySelector("#projectionRetirementChart");
+    if (!stage) return;
+    const svg = stage.querySelector("svg");
+    const tooltip = scope.querySelector("#projectionTooltip");
+    const buttons = scope.querySelectorAll("[data-year-step]");
+    const rows = projection.series;
+    let chart, width, active;
     const choose = (index) => {
-      const safe = Math.max(0, Math.min(projection.series.length - 1, Number(index) || 0)), row = projection.series[safe], x = 70 + safe * 906 / Math.max(1, projection.series.length - 1), y = 18 + 190 - Number(row.assets) / maximum * 190;
-      tooltip.innerHTML = projectionTooltip(row, projection);
-      tooltip.style.left = `${x / 10}%`;
-      tooltip.classList.toggle("is-right", x > 620);
-      focus.querySelector("line")?.setAttribute("x1", x.toFixed(1));
-      focus.querySelector("line")?.setAttribute("x2", x.toFixed(1));
-      focus.querySelector("circle")?.setAttribute("cx", x.toFixed(1));
-      focus.querySelector("circle")?.setAttribute("cy", y.toFixed(1));
-      focus.classList.add("is-visible");
-      tooltip.classList.add("is-visible");
-      stage.dataset.activeIndex = String(safe);
+      const next = Math.min(rows.length - 1, Math.max(0, Number(index) || 0));
+      if (next === active) return;
+      active = next;
+      stage.dataset.activeIndex = String(active);
+      tooltip.innerHTML = projectionTooltip(rows[active], projection);
+      chart.mark(active);
+      buttons.forEach((button) => {
+        const index2 = active + Number(button.dataset.yearStep);
+        button.disabled = index2 < 0 || index2 >= rows.length;
+      });
     };
-    const indexAtClientX = (clientX) => {
-      const rect = stage.getBoundingClientRect(), viewX = (clientX - rect.left) / Math.max(1, rect.width) * 1e3;
-      return Math.round((viewX - 70) / 906 * Math.max(1, projection.series.length - 1));
+    const resize = () => {
+      if (width === svg.clientWidth || !svg.clientWidth) return;
+      width = svg.clientWidth;
+      chart = drawProjection(svg, rows, width);
+      if (active == null) choose(selected);
+      else chart.mark(active);
     };
-    stage.addEventListener("pointermove", (event) => choose(indexAtClientX(event.clientX)));
-    stage.addEventListener("pointerdown", (event) => choose(indexAtClientX(event.clientX)));
-    stage.addEventListener("pointerleave", () => {
-      if (matchMedia("(hover: hover)").matches) {
-        focus.classList.remove("is-visible");
-        tooltip.classList.remove("is-visible");
-      }
-    });
-    stage.addEventListener("focus", () => choose(stage.dataset.activeIndex || 0));
+    resize();
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(svg);
+    const point = (event) => choose(chart.indexAt(event.clientX - svg.getBoundingClientRect().left));
+    stage.addEventListener("pointermove", point);
+    stage.addEventListener("pointerdown", point);
     stage.addEventListener("keydown", (event) => {
-      const current = Number(stage.dataset.activeIndex) || 0;
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        choose(current - 1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        choose(current + 1);
-      } else if (event.key === "Home") {
-        event.preventDefault();
-        choose(0);
-      } else if (event.key === "End") {
-        event.preventDefault();
-        choose(projection.series.length - 1);
-      }
+      const keys = { ArrowLeft: active - 1, ArrowRight: active + 1, Home: 0, End: rows.length - 1 };
+      if (!Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      choose(keys[event.key]);
     });
-    choose(0);
+    buttons.forEach((button) => button.addEventListener("click", () => choose(active + Number(button.dataset.yearStep))));
   }
   function addProjectionMethodInfo(form) {
     if (!form || form.querySelector(".projection-method")) return;
     const details = document.createElement("details");
     details.className = "projection-method";
-    details.innerHTML = "<summary>試算方式與公式</summary><div><section><b>1. 股息推估</b><p>近 12 個月預估年股息 ＝ Σ（目前持有股數 × 近 12 個月每次現金股利）。</p><p>預估殖利率 ＝ 預估年股息 ÷ 目前可投資資產。</p></section><section><b>2. 生活費與賣股</b><p>生活費缺口 ＝ 當年生活費 − 其他年收入 − 當年預估股息。</p><p>賣股提領上限 ＝ 期初資產 × 賣股提領率上限；實際賣股提領取生活費缺口與上限之中較小的數值。</p></section><section><b>3. 資產變化</b><p>股價成長率 ＝ 年化總報酬率 − 預估殖利率，避免把股息重複算進資產。</p><p>年底資產 ＝ 期初資產 ×（1 ＋ 股價成長率）− 實際賣股提領。</p></section></div>";
-    form.querySelector(".projection-auto-save")?.before(details);
+    details.innerHTML = "<summary>試算方式與公式</summary><div><section><b>1. 股息推估</b><p>近 12 個月預估年股息 ＝ Σ（目前持有股數 × 近 12 個月每次現金股利）。</p><p>預估殖利率 ＝ 預估年股息 ÷ 目前可投資資產。</p></section><section><b>2. 生活費與賣股</b><p>生活費缺口 ＝ 當年生活費 − 其他年收入 − 當年預估股息。</p><p>賣股提領上限 ＝ 期初資產 × 賣股提領率上限。實際賣股提領取生活費缺口與上限之中較小的數值。</p></section><section><b>3. 資產變化</b><p>股價成長率 ＝ 年化總報酬率 − 預估殖利率，避免把股息重複算進資產。</p><p>年底資產 ＝ 期初資產 ×（1 ＋ 股價成長率）− 實際賣股提領。</p></section></div>";
+    form.querySelector(".projection-jump")?.before(details);
   }
 
   // js/components/number-stepper.js
@@ -4200,15 +4253,13 @@
       if (assetAmount) assetAmount.textContent = fmt(metrics().market);
       const forecast = dividendForecast(), amount = document.querySelector("#projectionDividendAmount"), hint = document.querySelector("#projectionDividendHint");
       if (amount) amount.textContent = forecast.coverageComplete ? fmt(forecast.annual) : "資料待補齊";
-      if (hint) hint.textContent = forecast.coverageComplete ? `依目前持股換算，殖利率約 ${(forecast.yield * 100).toFixed(1)}%。` : "近一年配息或分割資料尚未完整，請同步市場資料。";
+      if (hint) hint.textContent = projectionDividendHint(forecast);
       const form = document.querySelector("#retirementProjectionForm"), result = document.querySelector("#retirementProjectionResult");
       if (form && result && retirementBirthMonthIsConfirmed()) {
         const values = projectionValuesFromForm(form);
         if (!validateProjectionValues(values)) {
           const projection = calculateRetirementProjection(projectionInput(values));
-          result.innerHTML = retirementProjectionResult(projection);
-          bindProjectionChart(projection, result);
-          result.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => navigateToPage(button.dataset.page)));
+          updateProjectionResult(result, projection);
         }
       }
       return;
@@ -4963,22 +5014,125 @@
     const forecast = dividendForecast();
     if (transactions.length && !forecast.coverageComplete) return dividendCoverageNotice(forecast);
     if (!projection.currentMonthlyExpense) return `<section class="panel projection-needs-data"><p class="eyebrow">還差一項資料</p><h2>先建立退休生活預算</h2><p>完成至少一筆生活支出後，才能計算通膨後生活費、退休目標資產與達標年齡。</p><button class="primary" type="button" data-page="budget">前往生活預算</button></section>`;
-    const found = projection.targetAge != null, retireNow = projection.targetAge === projection.currentAge, status = retireNow ? "現在可退休" : found ? `預估 ${projection.targetAge - projection.currentAge} 年後` : "需要調整條件";
-    const headline = retireNow ? "現在已具備退休條件" : found ? `${projection.targetAge} 歲` : "100 歲前尚未達標";
-    const summary = found ? `依目前資產、每月投入、報酬與通膨假設，從 ${projection.targetAge} 歲開始退休，逐年提領生活費後可支應到 100 歲，預估剩餘 ${fmt(projection.assetsAtLifeExpectancy)}。` : "依目前條件推演到 100 歲，尚未同時滿足設定提領率與退休後資產不中途耗盡；可提高每月投入、降低生活費或調整進階假設。";
-    return `<section class="projection-results" aria-live="polite"><article class="projection-hero ${found ? "is-on-time" : "is-behind"}"><div><p>系統推算的最早可退休年齡</p><strong>${headline}</strong></div><span>${status}</span><div class="projection-progress-label"><small>股息優先支付生活費</small><small>固定推演至 100 歲</small></div></article><section class="projection-kpis"><article><span>最早退休年月</span><strong>${found ? projectionYearMonthLabel(projection.retirementMonth) : "—"}</strong><small>${found ? "由出生年月與最早退休年齡換算" : "目前條件尚未找到可退休年月"}</small></article><article><span>退休時預估年股息</span><strong>${found ? fmt(projection.projectedAssets * projection.dividendYield) : "—"}</strong><small>以目前持股近 12 個月配息推估</small></article><article><span>賣股提領率上限</span><strong>${(projection.withdrawalRate * 100).toFixed(1)}%</strong><small>預設 0%；僅在股息與其他收入不足時使用</small></article><article class="${found ? "" : "projection-risk"}"><span>100 歲預估剩餘資產</span><strong>${found ? fmt(projection.assetsAtLifeExpectancy) : "未達標"}</strong><small>已扣除股息不足時的賣股提領</small></article></section><section class="panel projection-chart-panel">${projectionChart(projection)}</section><section class="projection-summary ${found ? "is-on-time" : "is-behind"}"><i aria-hidden="true">${found ? "✓" : "!"}</i><div><b>${found ? "試算可支應到 100 歲" : "100 歲前尚未找到可退休年齡"}</b><span>${summary}</span></div></section></section>`;
+    const timing = overviewRetirementTiming(projection);
+    const cap = (projection.withdrawalRate * 100).toFixed(1) + "%";
+    const facts = timing ? [
+      ["退休時預估資產", fmt(projection.projectedAssets)],
+      ["退休時預估年股息", fmt(projection.projectedAssets * projection.dividendYield)],
+      ["100 歲預估剩餘資產", fmt(projection.assetsAtLifeExpectancy)],
+      ["賣股提領率上限", cap]
+    ] : [
+      ["目前可投資資產", fmt(projection.currentAssets)],
+      ["每月生活費目標", fmt(projection.currentMonthlyExpense)],
+      ["預計每月投入", fmt(projection.monthlyContribution)],
+      ["賣股提領率上限", cap]
+    ];
+    const headline = !timing ? "100 歲前尚未達標" : timing.now ? "現在可退休" : `${projection.targetAge} 歲`;
+    return `<section tabindex="-1" class="panel projection-hero ${timing ? "is-on-time" : "is-behind"}" aria-live="polite">
+    <div class="projection-answer">
+      <div class="overview-retirement-heading">
+        <h2>最早可退休年齡</h2>
+        ${timing ? '<span class="overview-retirement-status">可支應至 100 歲</span>' : ""}
+      </div>
+      <strong>${headline}</strong>
+      ${timing ? `<p>${timing.date}${timing.now ? "" : ` · 距今 ${timing.duration}`}</p>
+        ${overviewRetirementTimeline(projection)}` : "<p>依目前的股息、其他收入與賣股提領上限，退休後的生活費仍有缺口。可調整每月投入、生活預算或進階假設。</p>"}
+    </div>
+    <dl class="projection-kpis">
+      ${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}
+    </dl>
+  </section>
+  <section class="panel projection-chart-panel">
+    ${projectionChart(projection)}
+    <p class="projection-rule">退休後先用股息與其他收入支付生活費，不足時才在提領上限內賣股。${timing ? "100 歲剩餘資產已扣除賣股提領。" : "尚未達標，圖表僅顯示累積資產階段。"}</p>
+  </section>`;
   }
   function retirementBirthMonthRequiredResult() {
-    return `<section class="panel projection-needs-data projection-needs-birth"><p class="eyebrow">先確認個人資料</p><h2>輸入出生年月後開始試算</h2><p>我們只需要年月來換算目前年齡與退休年月，不需要完整生日；${personalStorageLabel()}。</p></section>`;
+    return `<section class="panel projection-needs-data projection-needs-birth"><p class="eyebrow">先確認個人資料</p><h2>輸入出生年月後開始試算</h2><p>我們只需要年月來換算目前年齡與退休年月，不需要完整生日。${personalStorageLabel()}。</p></section>`;
   }
   function dividendCoverageNotice(forecast) {
     return `<section class="panel projection-needs-data" role="status"><p class="eyebrow">配息資料待補齊</p><h2>完成市場同步後顯示退休試算</h2><p>${escapeHtml(forecast.incompleteSymbols.join("、"))} 的近一年配息或分割資料尚未完整。資料不足不代表沒有配息，補齊後才能估算退休時間。</p><button class="primary" type="button" data-page="market-data">查看並同步市場資料</button></section>`;
   }
+  function projectionSources(projection) {
+    const forecast = dividendForecast();
+    const assetSource = transactions.length ? "依持股市值計算，缺少報價時以成本估算。" : "尚未有持股資料，目前以 0 元試算。";
+    return `<section class="panel projection-sources" aria-label="試算依據">
+    <h2>試算依據</h2>
+    <div class="projection-source-grid">
+      <article>
+        <span>目前可投資資產</span>
+        <strong id="projectionAssetAmount">${fmt(projection.currentAssets)}</strong>
+        <small>${assetSource}</small>
+        <button type="button" data-page="transactions">查看持股與交易 →</button>
+      </article>
+      <article>
+        <span>近 12 個月預估年股息</span>
+        <strong id="projectionDividendAmount">${forecast.coverageComplete ? fmt(forecast.annual) : "資料待補齊"}</strong>
+        <small id="projectionDividendHint">${projectionDividendHint(forecast)}</small>
+        <button type="button" data-page="dividends">查看股息現金流 →</button>
+      </article>
+      <article>
+        <span>目前月生活費目標</span>
+        <strong>${projection.currentMonthlyExpense ? fmt(projection.currentMonthlyExpense) : "尚未設定"}</strong>
+        <small>依生活預算各項金額的基準月換算為本月幣值。</small>
+        <button type="button" data-page="budget">查看生活預算 →</button>
+      </article>
+    </div>
+  </section>`;
+  }
+  function projectionDividendHint(forecast) {
+    return forecast.coverageComplete ? `依目前持股換算，殖利率約 ${(forecast.yield * 100).toFixed(1)}%。` : "近一年配息或分割資料尚未完整，請同步市場資料。";
+  }
   function retirementCalculatorPage() {
-    const currentAssets = metrics().market, currentExpense = currentMonthlyTarget(), monthlyContribution = projectionMonthlyContribution(), forecast = dividendForecast(), projection = calculateRetirementProjection(projectionInput()), birthMonthConfirmed = retirementBirthMonthIsConfirmed();
-    const assetSource = transactions.length ? "依持股市值即時計算；缺少價格時以成本估算。" : "尚未有持股資料，目前以 0 元試算。";
-    const contributionSource = monthlyContribution === 0 ? "預設為 0，可直接輸入預計投入金額。" : "使用你儲存的投入計畫。";
-    return `<section class="projection-page"><section class="projection-source-grid"><article><span>目前可投資資產</span><strong id="projectionAssetAmount">${fmt(currentAssets)}</strong><small>${assetSource}</small><button type="button" data-page="transactions">查看持股與交易</button></article><article><span>近 12 個月預估年股息</span><strong id="projectionDividendAmount">${forecast.coverageComplete ? fmt(forecast.annual) : "資料待補齊"}</strong><small id="projectionDividendHint">${forecast.coverageComplete ? `依目前持股換算，殖利率約 ${(forecast.yield * 100).toFixed(1)}%。` : "近一年配息或分割資料尚未完整，請同步市場資料。"}</small><button type="button" data-page="dividends">查看股息現金流</button></article><article><span>目前月生活費目標</span><strong>${currentExpense ? fmt(currentExpense) : "尚未設定"}</strong><small>依各項生活費的金額基準月換算為本月幣值。</small><button type="button" data-page="budget">查看生活預算</button></article></section><div class="projection-layout"><form id="retirementProjectionForm" class="panel projection-form" novalidate><div class="panel-title"><div><p class="eyebrow">我的退休計畫</p><h2>調整試算條件</h2><p>直接修改即可，結果與設定都會自動更新。</p></div></div><div class="projection-auto-rule"><b>股息優先，自動推算最早退休年齡</b><span>先用目前持股的配息推估支付生活費；不足時才依賣股提領率補足，並固定模擬到 100 歲。</span></div><div id="projectionFormError" class="budget-error-summary" role="alert" tabindex="-1" hidden></div><div class="projection-form-grid"><label class="wide">出生年月<input class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" value="${birthMonthConfirmed ? projection.birthMonth : ""}" required aria-describedby="birthMonthHint"><small id="birthMonthHint">${birthMonthConfirmed ? `目前為 ${projection.currentAge} 歲；系統會自動更新年齡。` : "請先選擇出生年月；選擇後會自動更新試算。"}</small></label><label class="wide">退休當時其他月收入<input name="otherMonthlyIncome" type="number" min="0" max="10000000" step="1000" value="${projection.otherMonthlyIncome}" required><small>例如年金或租金；視為退休當年的固定金額，之後不自動隨通膨增加。</small></label><label class="wide">預計每月投入<input name="monthlyContribution" type="number" min="0" max="10000000" step="1000" value="${monthlyContribution.toFixed(0)}" required><small>${contributionSource}</small></label></div><details class="projection-assumptions"><summary>進階假設</summary><div class="projection-form-grid"><label>預期年化總報酬率<input name="annualReturnRate" type="number" min="0" max="20" step="0.1" value="${settings.retirementAnnualReturnRate}" required><small>包含配息；系統會扣除預估股息後，作為股價成長推估，避免重複計算。</small></label><div class="projection-shared-rate"><b>年通膨率</b><strong>${escapeHtml(settings.retirementInflationRate)}%</strong><small>沿用退休生活預算</small><button type="button" id="adjustBudgetInflation">前往調整</button></div><label class="wide">賣股提領率上限<input name="withdrawalRate" type="number" min="0" max="10" step="0.1" value="${settings.retirementWithdrawalRate}" required><small>預設 0%；股息與其他收入不足時，最多可賣出資產的多少比例補足生活費。</small></label></div></details><p class="projection-auto-save" id="projectionSaveStatus" role="status">修改後會自動儲存</p></form><div id="retirementProjectionResult">${birthMonthConfirmed ? retirementProjectionResult(projection) : retirementBirthMonthRequiredResult()}</div></div><p class="projection-disclaimer">股息以目前持股近 12 個月已知配息推估；本試算固定推演到 100 歲，未計入稅費及市場波動，結果僅供規劃參考。</p></section>`;
+    const projection = calculateRetirementProjection(projectionInput());
+    const birthMonthConfirmed = retirementBirthMonthIsConfirmed();
+    return `<section class="projection-page">
+    <div id="retirementProjectionResult">
+      ${birthMonthConfirmed ? retirementProjectionResult(projection) : retirementBirthMonthRequiredResult()}
+    </div>
+    <form id="retirementProjectionForm" class="panel projection-form" novalidate>
+      <div class="panel-title">
+        <h2>試算條件</h2>
+        <p class="projection-auto-save" id="projectionSaveStatus" role="status">修改後自動儲存</p>
+      </div>
+      <div id="projectionFormError" class="budget-error-summary" role="alert" tabindex="-1" hidden></div>
+      <div class="projection-form-grid">
+        <label>出生年月
+          <input class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" value="${birthMonthConfirmed ? projection.birthMonth : ""}" required aria-describedby="birthMonthHint">
+          <small id="birthMonthHint">${birthMonthConfirmed ? `目前為 ${projection.currentAge} 歲，年齡會自動更新。` : "選擇出生年月後會自動開始試算。"}</small>
+        </label>
+        <label>預計每月投入（元）
+          <input name="monthlyContribution" type="number" min="0" max="10000000" step="1000" value="${projection.monthlyContribution.toFixed(0)}" required>
+          <small>退休前每月額外投入的金額。</small>
+        </label>
+        <label>退休時其他月收入（元）
+          <input name="otherMonthlyIncome" type="number" min="0" max="10000000" step="1000" value="${projection.otherMonthlyIncome}" required>
+          <small>例如年金或租金，退休後固定，不隨通膨增加。</small>
+        </label>
+      </div>
+      <details class="projection-assumptions">
+        <summary>進階假設</summary>
+        <div class="projection-form-grid">
+          <label>預期年化總報酬率（%）
+            <input name="annualReturnRate" type="number" min="0" max="20" step="0.1" value="${settings.retirementAnnualReturnRate}" required>
+            <small>含配息。推估股價成長時會扣除殖利率，避免重複計算。</small>
+          </label>
+          <label>賣股提領率上限（%）
+            <input name="withdrawalRate" type="number" min="0" max="10" step="0.1" value="${settings.retirementWithdrawalRate}" required>
+            <small>股息與其他收入不足時，每年最多可賣出的資產比例。預設 0%，不賣股。</small>
+          </label>
+          <div class="projection-shared-rate">
+            <b>年通膨率</b><strong>${escapeHtml(settings.retirementInflationRate)}%</strong>
+            <small>沿用退休生活預算</small>
+            <button type="button" id="adjustBudgetInflation">前往調整</button>
+          </div>
+        </div>
+      </details>
+      <button type="button" class="secondary projection-jump">回到試算結果 ↑</button>
+    </form>
+    ${projectionSources(projection)}
+    <p class="projection-disclaimer">股息依目前持股近 12 個月配息推估。試算至 100 歲，未計入稅費及市場波動，結果僅供規劃參考。</p>
+  </section>`;
   }
   function gainMilestoneInterval() {
     return normaliseGainMilestoneInterval(settings.gainMilestoneInterval);
@@ -5838,11 +5992,27 @@ date,acquisition_type,symbol,quantity,price,fee
     for (const key of ["birthMonth", "otherMonthlyIncome", "monthlyContribution", "annualReturnRate", "withdrawalRate"]) fields[key] = data.get(key);
     return readProjectionInputs(fields, currentYearMonth());
   }
+  function updateProjectionResult(result, projection) {
+    const selected = result.querySelector("#projectionRetirementChart")?.dataset.activeIndex;
+    const expanded = result.querySelector(".chart-data-table")?.open;
+    result.innerHTML = retirementProjectionResult(projection);
+    bindProjectionChart(projection, result, selected);
+    const table = result.querySelector(".chart-data-table");
+    if (table && expanded) table.open = true;
+    result.querySelectorAll("[data-page]").forEach((button) => {
+      button.addEventListener("click", () => navigateToPage(button.dataset.page));
+    });
+  }
   function bindRetirementCalculator() {
     projectionInvalid = false;
     const form = document.querySelector("#retirementProjectionForm");
     if (!form) return;
     addProjectionMethodInfo(form);
+    form.querySelector(".projection-jump")?.addEventListener("click", () => {
+      const answer = document.querySelector(".projection-hero");
+      answer?.focus({ preventScroll: true });
+      answer?.scrollIntoView({ block: "start" });
+    });
     form.querySelector("#adjustBudgetInflation")?.addEventListener("click", () => {
       navigateToPage("budget");
       const advanced = document.querySelector("#budgetGoalSettings");
@@ -5862,7 +6032,7 @@ date,acquisition_type,symbol,quantity,price,fee
     const update = () => {
       if (dataMaintenance) return;
       const values = projectionValuesFromForm(form), error = validateProjectionValues(values), status = document.querySelector("#projectionSaveStatus"), birthHint = document.querySelector("#birthMonthHint");
-      if (birthHint && Number.isFinite(values.currentAge)) birthHint.textContent = `目前為 ${values.currentAge} 歲；系統會自動更新年齡。`;
+      if (birthHint) birthHint.textContent = error?.field === "birthMonth" ? error.message : `目前為 ${values.currentAge} 歲，年齡會自動更新。`;
       form.querySelectorAll("input").forEach((input) => {
         input.removeAttribute("aria-invalid");
         input.closest("label")?.classList.remove("has-error");
@@ -5875,17 +6045,15 @@ date,acquisition_type,symbol,quantity,price,fee
         void projectionAutosave.cancel();
         if (status) status.textContent = error.message;
         const result2 = document.querySelector("#retirementProjectionResult");
-        if (result2) result2.textContent = "請修正試算條件以更新結果。";
+        if (result2) result2.innerHTML = `<section class="panel projection-needs-data" role="alert">
+        <h2>請修正試算條件以更新結果。</h2><p>${escapeHtml(error.message)}</p>
+      </section>`;
         if (cloudUser) updateAccountSaveState(accountSaveState);
         return;
       }
       const result = document.querySelector("#retirementProjectionResult");
       const projection = calculateRetirementProjection(projectionInput(values));
-      if (result) {
-        result.innerHTML = retirementProjectionResult(projection);
-        bindProjectionChart(projection, result);
-      }
-      result?.querySelectorAll("[data-page]").forEach((button) => button.addEventListener("click", () => navigateToPage(button.dataset.page)));
+      if (result) updateProjectionResult(result, projection);
       if (status) status.textContent = "正在自動儲存…";
       persist(values);
     };
