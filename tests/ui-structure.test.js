@@ -46,8 +46,8 @@ test('transaction summaries stay responsive without clipping the disclosure cont
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="group-metric group-cost"[\s\S]*?平均 \$\{fmtAverageCost\(group\.averageCost\)\}/);
-  assert.match(styles, /@media \(max-width: 1050px\) and \(min-width: 801px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*4;[^}]*grid-row:\s*1;/);
-  assert.match(styles, /@media \(max-width: 800px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/);
+  assert.match(styles, /@container \(max-width: 900px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*4;[^}]*grid-row:\s*1;/);
+  assert.match(styles, /@container \(max-width: 590px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/);
   assert.doesNotMatch(styles, /\.transaction-group summary > span:nth-child\(3\).*display:\s*none/);
 });
 

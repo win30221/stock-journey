@@ -353,6 +353,63 @@ test('budget preferences preserve draft controls and navigation restores the uns
   assert.equal(data.budgetPlans[0].selectedTarget, 'NEEDS_ONLY');
 });
 
+test('holdings totals, responsive transaction history and edits stay in sync', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  await page.addInitScript(data => {
+    for (const [key, value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    settings:[{...createDefaultSettings(), marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
+    transactions:[
+      {id:'buy',symbol:'0050',quantity:1000,price:60,date:'2026-01-02',fee:10,acquisitionType:'MANUAL_BUY'},
+      {id:'second',symbol:'0056',quantity:500,price:40,date:'2026-03-02',fee:0,acquisitionType:'MANUAL_BUY'},
+    ],
+    marketCache:['0050','0056'].map((symbol, index) => ({
+      id:symbol, symbol, prices:[{date:'2026-12-18',close:index ? 35 : 75}],
+      dividendSchemaVersion:2, splitCheckedThrough:'2026-12-20', dividends:[], splits:[],
+      dividendCheckedThrough:'2026-12-20', dividendCoverageFrom:'2025-01-01',
+    })),
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#transactions');
+  const totals = page.locator('.holdings-summary strong');
+  const group = page.locator('[data-holding="0050"]');
+  await group.waitFor();
+  assert.deepEqual(await totals.allTextContents(), ['92,500 元','80,010 元','+12,490 元']);
+  assert.equal(await page.locator('[data-holding="0056"] .return-amount').innerText(), '-2,500 元');
+  await group.locator('summary').press('Enter');
+  const row = group.locator('tbody tr');
+  await row.waitFor();
+  assert.equal(await row.locator('.return-value b').innerText(), '+14,990 元');
+  for (const width of [1360,1024,805,390,320]) {
+    await page.setViewportSize({width,height:850});
+    const colorScheme = width === 390 || width === 1024 ? 'dark' : 'light';
+    await page.emulateMedia({colorScheme});
+    await page.locator('html[data-theme="'+colorScheme+'"]').waitFor();
+    assert.ok(await group.evaluate(el => {
+      const table = el.querySelector('.group-table-wrap');
+      const count = el.querySelector('.group-count').getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && table.scrollWidth <= table.clientWidth + 1
+        && count.right <= el.getBoundingClientRect().right && count.width > 0;
+    }), 'holding and history must fit at '+width);
+    assert.equal(await row.locator('td:visible').count(), 8);
+    const alignment = await row.locator('td[data-label="股數"]').evaluate(el => getComputedStyle(el).textAlign);
+    assert.equal(alignment, width === 1360 ? 'right' : 'left');
+  }
+  await row.locator('[data-trend-transaction]').click();
+  await page.locator('#holdingTrendTitle').waitFor();
+  await page.keyboard.press('Escape');
+  await row.locator('[data-edit-transaction]').click();
+  await page.locator('#transactionQuantity').fill('1100');
+  await page.locator('#saveTransaction').click();
+  await page.locator('#transactionForm').waitFor({state:'detached'});
+  assert.ok(await row.isVisible());
+  assert.deepEqual(await totals.allTextContents(), ['100,000 元','86,010 元','+13,990 元']);
+});
+
+
 test('transaction and comparison autocomplete close cleanly and stock dividends disable both steppers', async t => {
   const page = await newPage(t);
   await page.goto(origin+'/dist-local/#transactions');

@@ -330,3 +330,28 @@ test('overview distinguishes missing holdings, pending data, zero income and an 
   assert.equal(run('document.activeElement'), input);
   assert.equal(input.value, '1986-02');
 });
+
+test('holdings summary distinguishes absent quotes, partial valuation and free shares', t => {
+  const f = createAppFixture(t);
+  f.run(`transactions = [
+    {id:'a',symbol:'0050',date:'2024-01-02',quantity:100,price:60,fee:10,acquisitionType:'MANUAL_BUY'},
+    {id:'b',symbol:'0056',date:'2024-02-02',quantity:50,price:40,fee:5,acquisitionType:'MANUAL_BUY'}
+  ];`);
+  const summary = () => f.run('holdingsSummary()');
+  assert.match(summary(), /待同步收盤價/);
+  assert.match(summary(), /8,015 元/);
+  assert.doesNotMatch(summary(), /0\.00%/);
+
+  f.run("marketCaches = [{symbol:'0050',prices:[{date:'2024-04-03',close:70}],splits:[],dividends:[]}];");
+  const partial = summary();
+  assert.match(partial, /9,005 元/);
+  assert.match(partial, /1 檔缺少報價/);
+  assert.match(partial, /報價齊全後顯示/);
+  assert.doesNotMatch(partial, /\+990 元/);
+
+  f.run("transactions = [{...transactions[0],price:null,fee:0,acquisitionType:'STOCK_DIVIDEND'}];");
+  const free = summary();
+  assert.match(free, /\+7,000 元/);
+  assert.match(free, /成本為零/);
+  assert.doesNotMatch(free, /NaN|Infinity/);
+});

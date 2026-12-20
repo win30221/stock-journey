@@ -5003,7 +5003,7 @@
     const price = lastPrice(stockSymbol);
     const market = price ? quantity * Number(price.close) : totalCost;
     const result = market - totalCost;
-    const returnClass = !price || result === 0 ? "" : result > 0 ? "positive" : "negative";
+    const returnClass = returnTone(price ? result : null);
     return '<div class="holding-trend-summary"><div><span>取得成本</span><strong>' + fmt(totalCost) + "</strong></div><div><span>目前市值" + (!price ? "（成本估算）" : "") + "</span><strong>" + fmt(market) + '</strong></div><div class="holding-trend-return"><span>帳面損益</span><strong class="' + returnClass + '">' + (!price ? "資料不足" : fmtSignedMoney(result)) + '</strong><small class="' + returnClass + '">' + (price ? fmtReturnPercentDetail(totalCost ? result / totalCost * 100 : null) : "") + "</small></div></div>" + (price ? '<p class="holding-trend-as-of">最新報價：' + escapeHtml(price.date) + "</p>" : "") + (selected.some((row) => !splitCoverageComplete(cacheFor(row.symbol), marketTargetDate())) ? '<p class="holding-trend-warning" role="status">分割資料尚未完整確認，股數與損益暫供參考；請同步市場資料。</p>' : "");
   }
   function closeHoldingTrend() {
@@ -5097,36 +5097,134 @@
     const label = transactionUndoRows.length === 1 ? `已刪除 ${escapeHtml(first.symbol)} 的交易紀錄` : `已刪除 ${escapeHtml(first.symbol)} 群組的 ${money.format(transactionUndoRows.length)} 筆交易紀錄`;
     return `<section class="budget-undo" role="status">${label}<button id="undoTransactionDelete">復原</button></section>`;
   }
+  function returnTone(amount) {
+    if (amount == null || amount === 0) return "";
+    return amount > 0 ? "positive" : "negative";
+  }
+  function holdingsSummary() {
+    const { holdings, market, acquisition } = metrics();
+    const priced = holdings.filter((item) => item.last);
+    const complete = holdings.length > 0 && priced.length === holdings.length;
+    const gain = complete ? market - acquisition : null;
+    const change = returnTone(gain);
+    const priceHint = !priced.length ? "待同步收盤價" : complete ? "依各檔最新收盤價計算" : `${holdings.length - priced.length} 檔缺少報價，暫以成本估算`;
+    const gainHint = !complete ? "報價齊全後顯示" : acquisition > 0 ? fmtReturnPercent(gain / acquisition * 100) : "成本為零，無法計算報酬率";
+    return `<section class="blue-kpis holdings-summary" aria-label="持股摘要">
+    <article>
+      <h2>${navIcon("transactions")}${!complete && priced.length ? "估算持股市值" : "目前持股市值"}</h2>
+      <strong>${priced.length ? fmt(market) : "—"}</strong>
+      <small>${priceHint}</small>
+    </article>
+    <article>
+      <h2>${navIcon("budget")}累積成本</h2>
+      <strong>${fmt(acquisition)}</strong>
+      <small>含手續費與股息再投入</small>
+    </article>
+    <article>
+      <h2>${navIcon("stock-comparison")}未實現損益</h2>
+      <strong class="${change}">${fmtSignedMoney(gain)}</strong>
+      <small class="${change}">${gainHint}</small>
+    </article>
+  </section>`;
+  }
+  function transactionActions(empty) {
+    return `<div class="transaction-page-actions">
+    <button type="button" class="primary" data-add-transaction><span aria-hidden="true">＋</span> ${empty ? "新增第一筆交易" : "新增交易"}</button>
+    <button type="button" class="secondary" data-transaction-import>匯入 CSV</button>
+    <button type="button" class="secondary" id="aiImportGuide">請 AI 整理</button>
+  </div>`;
+  }
+  function transactionRow(t) {
+    const rowReturn = transactionReturn(t);
+    const returnClass = returnTone(rowReturn.amount);
+    const acquisition = escapeHtml(ACQUISITIONS[t.acquisitionType] || "持股");
+    const label = `${escapeHtml(t.symbol)} 的${acquisition}紀錄`;
+    const id = escapeHtml(t.id);
+    const adjusted = adjustedTransactionQuantity(t);
+    return `<tr>
+    <td>${escapeHtml(t.date)}</td>
+    <td><span class="tag">${acquisition}</span></td>
+    <td data-label="股數">${money.format(t.quantity)}${adjusted !== Number(t.quantity) ? `<small class="split-row-note">調整後 ${fmtShares(adjusted)} 股</small>` : ""}</td>
+    <td data-label="成交價">${t.price == null ? "—" : fmtPerShare(t.price)}</td>
+    <td data-label="手續費">${Number(t.fee) ? fmt(t.fee) : "—"}</td>
+    <td data-label="成本">${fmt(cost(t))}</td>
+    <td data-label="未實現損益" class="return-value ${returnClass}">
+      <b>${fmtSignedMoney(rowReturn.amount)}</b><small>${fmtReturnPercentDetail(rowReturn.percent)}</small>
+    </td>
+    <td><div class="row-actions">
+      <button type="button" class="secondary" data-trend-transaction="${id}" aria-label="查看 ${label}走勢">走勢</button>
+      <button type="button" class="icon-btn edit" data-edit-transaction="${id}" aria-label="編輯 ${label}" title="編輯交易">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.9-10.9a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z"/><path d="m14.8 6.3 3 3"/></svg>
+      </button>
+      <button type="button" class="icon-btn delete" data-id="${id}" aria-label="刪除 ${label}" title="刪除交易">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
+      </button>
+    </div></td>
+  </tr>`;
+  }
+  function holdingGroup(group, open) {
+    const symbol = escapeHtml(group.symbol);
+    const name = cacheFor(group.symbol)?.name;
+    const latest = lastPrice(group.symbol);
+    const marketValue = latest ? group.quantity * Number(latest.close) : null;
+    const unrealized = groupReturn(group);
+    const change = returnTone(unrealized.amount);
+    const adjusted = latest?.rawClose != null && Number(latest.rawClose) !== Number(latest.close);
+    return `<details class="transaction-group" data-holding="${symbol}" ${open ? "open" : ""}>
+    <summary>
+      <span class="group-symbol"><b>${symbol}</b>${name ? `<small>${escapeHtml(name)}</small>` : ""}</span>
+      <span class="group-metric group-quantity"><small>持有股數</small><b>${fmtShares(group.quantity)} 股</b></span>
+      <span class="group-metric group-cost"><small>累積成本</small><b>${fmt(group.totalCost)}</b><small>平均 ${fmtAverageCost(group.averageCost)}</small></span>
+      <span class="group-metric group-latest"><small>最新價格</small><b>${latest ? fmtPerShare(latest.close) : "—"}</b>
+        ${latest ? `<small>${escapeHtml(latest.date)}${adjusted ? " · 分割換算" : ""}</small>` : ""}
+      </span>
+      <span class="group-metric group-market-value"><small>持股市值</small><b>${marketValue == null ? "等待價格資料" : fmt(marketValue)}</b></span>
+      <span class="group-metric group-return"><small>未實現損益</small>
+        <b class="return-amount ${change}">${fmtSignedMoney(unrealized.amount)}</b>
+        <small class="return-percent ${change}">${fmtReturnPercentDetail(unrealized.percent)}</small>
+      </span>
+      <span class="group-count">${group.rows.length} 筆<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+    </summary>
+    <div class="group-actions">
+      <h3>${symbol} 交易紀錄<span>共 ${money.format(group.rows.length)} 筆</span></h3>
+      <button type="button" class="secondary" data-trend-symbol="${symbol}">查看持股走勢</button>
+      <button type="button" class="danger group-delete" data-delete-group="${symbol}" data-group-count="${group.rows.length}"
+        aria-label="刪除 ${symbol} 群組的全部 ${group.rows.length} 筆交易">刪除整個群組</button>
+    </div>
+    <div class="group-table-wrap">
+      <table aria-label="${symbol} 交易紀錄">
+        <thead><tr><th>日期</th><th>取得方式</th><th>股數</th><th>成交價</th><th>手續費</th><th>成本</th><th>未實現損益</th><th>操作</th></tr></thead>
+        <tbody>${group.rows.map(transactionRow).join("")}</tbody>
+      </table>
+    </div>
+  </details>`;
+  }
   function transactionsPage() {
     const groups = transactionGroups();
-    const undo = transactionUndoNotice();
-    const banner = contextualStepBanner("transactions");
-    const actions = `<div class="transaction-actions"><div class="transaction-page-actions"><button class="primary" data-add-transaction>新增交易</button><button class="secondary" data-transaction-import>匯入 CSV</button><button class="secondary" id="aiImportGuide">請 AI 整理</button></div><p class="transaction-import-help">先讓 AI 整理成標準 CSV，再匯入；${personalStorageLabel()}。<a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p></div>`;
-    const body = groups.length ? `${undo}<section class="panel transactions-panel"><div class="panel-title"><div><h2>交易紀錄</h2><p>股數及損益已依已知分割調整；明細保留原始交易。反分割零股以等值股數估算，未計零股現金結算。</p></div>${actions}</div><div class="transaction-groups">${groups.map((group) => {
-      const name = cacheFor(group.symbol)?.name;
-      const latest = lastPrice(group.symbol);
-      const marketValue = latest ? group.quantity * Number(latest.close) : null;
-      const unrealized = groupReturn(group);
-      return `<details class="transaction-group">
-      <summary>
-        <span class="group-symbol"><b>${escapeHtml(group.symbol)}</b>${name ? `<small>${escapeHtml(name)}</small>` : ""}</span>
-        <span class="group-metric group-quantity"><small>持有股數</small><b>${fmtShares(group.quantity)} 股</b></span>
-        <span class="group-metric group-cost"><small>累積成本</small><b>${fmt(group.totalCost)}</b><small>平均 ${fmtAverageCost(group.averageCost)}</small></span>
-        <span class="group-metric group-latest"><small>最新價格</small><b>${latest ? fmtPerShare(latest.close) : "—"}</b>${latest ? `<small>${escapeHtml(latest.date)}${latest.rawClose != null && Number(latest.rawClose) !== Number(latest.close) ? " · 分割換算" : ""}</small>` : ""}</span>
-        <span class="group-metric group-market-value"><small>持股市值</small><b>${marketValue == null ? "等待價格資料" : fmt(marketValue)}</b></span>
-        <span class="group-metric group-return"><small>未實現損益</small><b class="return-amount ${unrealized.amount == null ? "" : unrealized.amount >= 0 ? "positive" : "negative"}">${fmtSignedMoney(unrealized.amount)}</b><small class="return-percent ${unrealized.percent == null ? "" : unrealized.percent >= 0 ? "positive" : "negative"}">${fmtReturnPercentDetail(unrealized.percent)}</small></span>
-        <span class="group-count">${group.rows.length} 筆 <i>⌄</i></span>
-      </summary>
-      <div class="group-actions"><button type="button" class="secondary" data-trend-symbol="${escapeHtml(group.symbol)}">查看持股走勢</button><p>共 ${money.format(group.rows.length)} 筆 ${escapeHtml(group.symbol)} 交易紀錄</p><button type="button" class="danger group-delete" data-delete-group="${escapeHtml(group.symbol)}" data-group-count="${group.rows.length}" aria-label="刪除 ${escapeHtml(group.symbol)} 群組的全部 ${group.rows.length} 筆交易">刪除整個群組</button></div>
-      <div class="group-table-wrap"><table><thead><tr><th>日期</th><th>取得方式</th><th>股數</th><th>成交價</th><th>手續費</th><th>成本</th><th>未實現損益</th><th>操作</th></tr></thead><tbody>${group.rows.map((t) => {
-        const rowReturn = transactionReturn(t);
-        const returnClass = rowReturn.amount == null ? "" : rowReturn.amount >= 0 ? "positive" : "negative";
-        const label = `${escapeHtml(group.symbol)} 的${escapeHtml(ACQUISITIONS[t.acquisitionType] || "持股")}紀錄`;
-        return `<tr><td>${escapeHtml(t.date)}</td><td><span class="tag">${escapeHtml(ACQUISITIONS[t.acquisitionType] || "持股")}</span></td><td>${money.format(t.quantity)}${adjustedTransactionQuantity(t) !== Number(t.quantity) ? `<small class="split-row-note">調整後 ${fmtShares(adjustedTransactionQuantity(t))} 股</small>` : ""}</td><td>${t.price == null ? "—" : fmtPerShare(t.price)}</td><td>${Number(t.fee) ? fmt(t.fee) : "—"}</td><td>${fmt(cost(t))}</td><td class="return-value ${returnClass}"><b>${fmtSignedMoney(rowReturn.amount)}</b><small>${fmtReturnPercentDetail(rowReturn.percent)}</small></td><td><div class="row-actions"><button type="button" class="secondary" data-trend-transaction="${escapeHtml(t.id)}" aria-label="查看 ${label}走勢">走勢</button><button type="button" class="icon-btn edit" data-edit-transaction="${escapeHtml(t.id)}" aria-label="編輯 ${label}" title="編輯交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4.2-1 10.9-10.9a2.1 2.1 0 0 0-3-3L5.2 16 4 20Z"/><path d="m14.8 6.3 3 3"/></svg></button><button type="button" class="icon-btn delete" data-id="${escapeHtml(t.id)}" aria-label="刪除 ${label}" title="刪除交易"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button></div></td></tr>`;
-      }).join("")}</tbody></table></div>
-    </details>`;
-    }).join("")}</div></section>` : `${undo}<section class="panel transactions-panel"><div class="panel-title"><div><h2>交易紀錄</h2><p>新增一筆交易，或一次匯入既有紀錄。</p></div>${actions}</div><div class="empty compact"><div class="empty-icon" aria-hidden="true"></div><h2>尚未有交易紀錄</h2><p>新增第一筆交易，或匯入既有 CSV，開始建立持股與成本紀錄。</p><div><button class="primary" data-add-transaction>新增第一筆交易</button><button class="secondary" data-transaction-import>匯入 CSV</button></div></div></section>`;
-    return `${banner}${body}`;
+    const expanded = new Set([...document.querySelectorAll(".transaction-group[open]")].map((el) => el.dataset.holding));
+    const help = `<p class="transaction-import-help">可先請 AI 整理成標準 CSV，再匯入。${personalStorageLabel()}。
+    <a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p>`;
+    return `<div class="transactions-page">
+    ${transactionUndoNotice()}
+    ${contextualStepBanner("transactions")}
+    ${groups.length ? `${holdingsSummary()}
+      <section class="panel transactions-panel" aria-labelledby="holdings-title">
+        <div class="panel-title">
+          <div><h2 id="holdings-title">持股明細</h2><p>${groups.length} 檔持股 · ${money.format(transactions.length)} 筆交易，展開查看紀錄</p></div>
+          ${transactionActions(false)}
+        </div>
+        <div class="transaction-groups">${groups.map((group) => holdingGroup(group, expanded.has(group.symbol))).join("")}</div>
+        <p class="holdings-note">股數與損益已依已知分割調整，明細保留原始交易。反分割零股以等值股數估算，未計入零股現金結算。</p>
+        ${help}
+      </section>` : `
+      <section class="panel transactions-panel holdings-empty">
+        <div class="empty-icon" aria-hidden="true"></div>
+        <h2>尚未有交易紀錄</h2>
+        <p>新增一筆交易或匯入券商紀錄，就能查看持股、成本與損益。</p>
+        ${transactionActions(true)}
+        ${help}
+      </section>`}
+  </div>`;
   }
   function transactionModal() {
     if (!transactionModalOpen) return "";
