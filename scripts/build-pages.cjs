@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { buildSync } = require('esbuild');
 const { buildBundle } = require('./build-static.cjs');
+const { coverageLandscape } = require('../frontend/js/components/coverage-landscape.js');
 
 const projectRoot = path.resolve(__dirname, '..');
 const frontendRoot = path.join(projectRoot, 'frontend');
@@ -10,15 +11,20 @@ const frontendRoot = path.join(projectRoot, 'frontend');
 const publicRoot = path.join(frontendRoot, 'public');
 const site = 'https://stock-journey.pages.dev/';
 
+// Keep both public illustrations available before login and without JavaScript.
+function publicPage(directory) {
+  return fs.readFileSync(path.join(directory, 'index.html'), 'utf8')
+    .replaceAll('{{site}}', site)
+    .replace('<!-- journey-landscape -->', coverageLandscape(100, { decorative:true }));
+}
+
 function cloudHomepage() {
   const token = process.env.GOOGLE_SITE_VERIFICATION?.trim();
   if (token && !/^[a-zA-Z0-9_-]+$/.test(token)) {
     throw Error('GOOGLE_SITE_VERIFICATION 請只填 HTML 標記中的 content 驗證碼');
   }
   const verification = token ? `<meta name="google-site-verification" content="${token}" />` : '';
-  return fs.readFileSync(path.join(publicRoot, 'index.html'), 'utf8')
-    .replaceAll('{{site}}', site)
-    .replace('<!-- search-console -->', verification);
+  return publicPage(publicRoot).replace('<!-- search-console -->', verification);
 }
 
 function versionAssets(html, assets, directory = '') {
@@ -40,14 +46,13 @@ function addCalculator(assets) {
   });
   assets.set(`${directory}/calculator.js`, script.outputFiles[0].text);
   assets.set(`${directory}/calculator.css`, fs.readFileSync(path.join(root, 'calculator.css')));
-  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8').replaceAll('{{site}}', site);
-  assets.set(`${directory}/index.html`, versionAssets(html, assets, directory));
+  assets.set(`${directory}/index.html`, versionAssets(publicPage(root), assets, directory));
 }
 
 // Dashboard hashes and account APIs are not sitemap URLs.
 function publicAssets() {
   const assets = new Map();
-  for (const file of ['404.html', 'google5424173f950aaadf.html', 'home.css', 'journey.svg', 'mark.svg', 'share.png']) {
+  for (const file of ['404.html', 'google5424173f950aaadf.html', 'home.css', 'mark.svg', 'share.png']) {
     assets.set(file, fs.readFileSync(path.join(publicRoot, file)));
   }
   assets.set('robots.txt', `User-agent: *

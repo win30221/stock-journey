@@ -243,3 +243,65 @@ sj-theme[variant="choices"] label:has(:checked)::after {
   sj-theme[variant="choices"] { gap: 6px; font-size: .8125rem; }
   sj-theme[variant="choices"] label { flex-direction: column; gap: 5px; }
 }
+
+/* Shared mountain scene for the public pages and the dashboard. */
+.journey-landscape {
+  --trail-sky: #b8deff;
+  --trail-horizon: #fff6dc;
+  --trail-cloud: #fff;
+  --trail-cloudbank: #eaf7ff;
+  --trail-far: #aacde8;
+  --trail-mid: #7eafd6;
+  --trail-snow: #edf8ff;
+  --trail-slope: #4e8bb8;
+  --trail-hill: #265b88;
+  --trail-grass: #539c9b;
+  --trail-rock: #19436f;
+  --trail-pine: #123958;
+  --trail-near: #092b4b;
+  --trail-water: #dcf4ff;
+  --trail-shallows: #62b3c6;
+  --trail-pole: #102c50;
+  --trail-path: #93b9cf;
+  --trail-gold: #ffbc50;
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  container-type: size;
+  background: var(--trail-sky);
+  mask-image: linear-gradient(90deg, transparent, black 29%);
+  pointer-events: none;
+}
+.journey-landscape svg { position: absolute; bottom: 0; width: 100%; right: 0; overflow: visible; }
+/* Lift the sky into the available space on tall, narrow cards. */
+@container (aspect-ratio < 3/2) {
+  .trail-sky-details { transform: translateY(-25%); }
+}
+@container (aspect-ratio < 6/5) {
+  .trail-sky-details { transform: translateY(-45%); }
+}
+:root[data-theme="dark"] .journey-landscape {
+  --trail-sky: #101e3a;
+  --trail-horizon: #5475a2;
+  --trail-cloud: #354d73;
+  --trail-cloudbank: #799fc0;
+  --trail-far: #4c6895;
+  --trail-mid: #335784;
+  --trail-snow: #a1c4e9;
+  --trail-slope: #2a4976;
+  --trail-hill: #1b4062;
+  --trail-grass: #43768a;
+  --trail-rock: #132f53;
+  --trail-pine: #0d2845;
+  --trail-near: #06152c;
+  --trail-water: #87bada;
+  --trail-shallows: #2f7397;
+  --trail-pole: #b5d3ea;
+  --trail-path: #547390;
+  --trail-gold: #dfae65;
+}
+:root[data-theme="dark"] .trail-flag { opacity: .8; }
+:root[data-theme="dark"] .trail-glow { opacity: .65; }
+.trail-position circle { transform: scale(var(--marker-scale, 1)); }
+.trail-night, :root[data-theme="dark"] .trail-day { display: none; }
+:root[data-theme="dark"] .trail-night { display: inline; }

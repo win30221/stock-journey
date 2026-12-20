@@ -102,14 +102,15 @@ function ridge(stage) {
     ${pines([[407,251,1.1],[427,240,1.55],[453,225,1.12],[471,224,1.8],[511,217,2.25],[536,216,1.45],[558,214,2.6]],'var(--trail-pine)')}
     <path fill="var(--trail-near)" d="M425 280Q483 241 560 220V280H425ZM0 250 114 239 201 280H0Z"/>
     ${pines([[481,264,1.4],[509,259,1.9],[543,255,stage < 2 ? 3.8 : 2.7],[79,257,1.4],[114,261,1.9],[137,264,1.05]],'var(--trail-near)')}
-    <path fill="${stage ? 'var(--trail-gold)' : 'var(--trail-path)'}" d="M104 280Q112 259 174 233L174 241Q157 251 143 280Z"/>
     <g fill="none" stroke-linecap="round">
       <path d="${trail}" stroke="#0a2645" stroke-opacity=".48" stroke-width="11"/>
       <path class="trail-route" d="${trail}" stroke="var(--trail-path)" stroke-width="8"/>
-    </g>`;
+    </g>
+    <path fill="${stage ? 'var(--trail-gold)' : 'var(--trail-path)'}" d="M104 280Q112 259 172 233L177 240Q157 251 143 280Z"/>`;
 }
 
-function routeMarker({ x, y, route, stage }) {
+function routeMarker({ x, y, route, stage }, decorative) {
+  const reached = stage === 5 && !decorative;
   return `
     ${stage > 0 ? `<path class="trail-completed" d="${route}" stroke="var(--trail-gold)" stroke-width="8" stroke-linecap="round" fill="none"/>` : ''}
     ${stage === 0 ? `<g transform="translate(206 222)">
@@ -118,9 +119,9 @@ function routeMarker({ x, y, route, stage }) {
     </g>` : ''}
     ${stage >= 4 ? `<g class="trail-flag" transform="translate(${summitPoint.join(' ')})">
       <path stroke="var(--trail-pole)" stroke-width="3" d="M0 0v-54"/>
-      <path fill="${stage === 5 ? '#ff6141' : '#ffb343'}" d="M1-52C15-60 21-42 38-48L29-38 38-28C20-23 16-38 1-31Z"/>
+      <path fill="${reached ? '#ff6141' : '#ffb343'}" d="M1-52C15-60 21-42 38-48L29-38 38-28C20-23 16-38 1-31Z"/>
       <circle cy="-55" r="3" fill="#ffc966"/>
-      ${stage === 5 ? '<path fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m8-44 5 5 9-7"/>' : ''}
+      ${reached ? '<path fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m8-44 5 5 9-7"/>' : ''}
     </g>` : ''}
     <g class="trail-position" transform="translate(${x} ${y})">
       <circle class="trail-glow" r="34" fill="url(#sj-glow)"/>
@@ -130,12 +131,13 @@ function routeMarker({ x, y, route, stage }) {
     </g>`;
 }
 
-export function coverageLandscape(coverage) {
+export function coverageLandscape(coverage, { decorative = false } = {}) {
   const location = coveragePosition(coverage);
   const stage = location.stage;
   const description = !Number.isFinite(coverage) ? '準備出發，尚無覆蓋率' : names[stage];
-  return `<div class="overview-landscape" data-stage="${stage}">
-  <svg viewBox="0 0 560 280" role="img" aria-label="退休登山旅程，${description}">
+  const accessibility = decorative ? 'aria-hidden="true"' : `role="img" aria-label="退休登山旅程，${description}"`;
+  return `<div class="journey-landscape${decorative ? '' : ' overview-landscape'}" data-stage="${stage}">
+  <svg viewBox="0 0 560 280" ${accessibility}>
     <defs>
       <linearGradient id="sj-sky" gradientUnits="userSpaceOnUse" x2="0" y2="182">
         <stop stop-color="var(--trail-sky)"/><stop offset="1" stop-color="var(--trail-horizon)"/>
@@ -154,6 +156,6 @@ export function coverageLandscape(coverage) {
     ${sky(stage)}
     ${valley(stage)}
     ${ridge(stage)}
-    ${routeMarker(location)}
+    ${routeMarker(location, decorative)}
   </svg></div>`;
 }

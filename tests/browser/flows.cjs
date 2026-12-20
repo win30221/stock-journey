@@ -11,7 +11,7 @@ const types = {
   'retirement-calculator/index.html':'text/html',
   'retirement-calculator/calculator.js':'application/javascript',
   'retirement-calculator/calculator.css':'text/css',
-  'home.css':'text/css', 'mark.svg':'image/svg+xml', 'journey.svg':'image/svg+xml',
+  'home.css':'text/css', 'mark.svg':'image/svg+xml',
   'index.html':'text/html', 'app.bundle.js':'application/javascript',
   'theme.css':'text/css', 'theme.js':'application/javascript',
   'styles.css':'text/css', 'my-stock-transactions.csv':'text/csv',
@@ -531,7 +531,7 @@ test('public SEO content is readable before JavaScript runs', async t => {
   t.after(() => page.context().close());
   await page.goto(origin+'/dist/');
   assert.match(await page.title(), /存股退休.*退休金試算/);
-  assert.ok(await page.locator('.home-landscape').evaluate(image => image.complete && image.naturalWidth > 0));
+  assert.ok(await page.locator('.home-hero .journey-landscape svg').isVisible());
   assert.match(await page.locator('h1').innerText(), /我幾歲能退休/);
   assert.match(await page.locator('#features').innerText(), /股息現金流/);
   assert.match(await page.locator('meta[name="description"]').getAttribute('content'), /生活費/);
@@ -641,7 +641,11 @@ test('anonymous retirement projections match the shared model without login, sto
   for (const match of markup.matchAll(/(?:src|href)="(\.\.?\/[^"]+\?v=[a-f0-9]{16})"/g)) {
     allowed.add(new URL(match[1], url).href);
   }
-  assert.equal(allowed.size, 7);
+  // The mountain is embedded in the document and needs no separate request.
+  assert.deepEqual([...allowed].map(value => new URL(value).pathname).sort(), [
+    '/dist/mark.svg', '/dist/retirement-calculator/', '/dist/retirement-calculator/calculator.css',
+    '/dist/retirement-calculator/calculator.js', '/dist/theme.css', '/dist/theme.js',
+  ]);
   const { calculateRetirementProjection } = await import('../../frontend/js/domain/retirement.js');
   const model = calculateRetirementProjection({
     currentMonth:'2026-01', autoRetirementAge:true, currentAge:35, currentAssets:1000000,
@@ -782,17 +786,35 @@ test('populated overview shares its day/night scene and retirement result across
   await page.locator('.budget-page').waitFor();
 });
 
-test('the public mountain road and the overview trail reach the flagpole', async t => {
-  const page = await newPage(t);
-  await page.goto(origin+'/dist/journey.svg');
-  const connected = await page.evaluate(() => {
-    const road = document.querySelector('path.road');
-    const pole = document.querySelector('.pole');
-    const base = pole.getPointAtLength(0).matrixTransform(pole.getCTM()).matrixTransform(road.getCTM().inverse());
-    return road.isPointInFill(base);
-  });
-  assert.ok(connected, 'public flagpole must stand on the road');
+test('public pages share the overview mountain without JavaScript in both themes', async t => {
+  const page = await browser.newPage({ javaScriptEnabled:false });
+  t.after(() => page.context().close());
+  const { coverageLandscape } = await import('../../frontend/js/components/coverage-landscape.js');
+  await page.setContent(coverageLandscape(100));
+  const route = await page.locator('.trail-route').getAttribute('d');
+  for (const url of ['/dist/', '/dist/retirement-calculator/']) {
+    await page.goto(origin+url);
+    const scene = page.locator('.journey-landscape');
+    assert.equal(await scene.locator('svg').getAttribute('aria-hidden'), 'true');
+    assert.equal(await scene.locator('.trail-route').getAttribute('d'), route);
+    assert.equal(await scene.locator('.trail-completed').getAttribute('d'), route);
+    for (const width of [1440, 805, 390, 320]) {
+      await page.setViewportSize({width, height:900});
+      for (const theme of ['light','dark']) {
+        await page.locator('html').evaluate((el, mode) => { el.dataset.theme = mode; }, theme);
+        assert.equal(await scene.locator('.trail-day').isVisible(), theme === 'light');
+        assert.equal(await scene.locator('.trail-night').isVisible(), theme === 'dark');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        const flag = await scene.locator('.trail-flag').boundingBox();
+        const frame = await scene.boundingBox();
+        assert.ok(flag.y >= frame.y && flag.x + flag.width <= frame.x + frame.width, url+' flag clipped at '+width);
+      }
+    }
+  }
+});
 
+test('the overview route ends at the flag and gold reaches it only at the goal', async t => {
+  const page = await newPage(t);
   const { coverageLandscape } = await import('../../frontend/js/components/coverage-landscape.js');
   await page.goto('about:blank');
   for (const coverage of [75, 99, 100, 150]) {

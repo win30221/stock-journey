@@ -28,7 +28,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   execFileSync(process.execPath, [path.join(fixture, 'scripts/build-pages.cjs')], { env:{ ...process.env, GOOGLE_SITE_VERIFICATION:'public-Token_123', NODE_PATH:path.join(projectRoot, 'node_modules') } });
 
   assert.deepEqual(fs.readdirSync(output).sort(), [
-    '404.html', 'app.bundle.js', 'google5424173f950aaadf.html', 'home.css', 'index.html', 'journey.svg', 'mark.svg',
+    '404.html', 'app.bundle.js', 'google5424173f950aaadf.html', 'home.css', 'index.html', 'mark.svg',
     'my-stock-transactions.csv', 'retirement-calculator', 'robots.txt', 'share.png', 'sitemap.xml', 'styles.css', 'theme.css', 'theme.js',
   ]);
   assert.equal(fs.readFileSync(path.join(output, 'app.bundle.js'), 'utf8'), buildBundle());
@@ -64,7 +64,11 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
       .update(read('retirement-calculator/'+file)).digest('hex').slice(0, 16);
     assert.ok(calculator.includes(`"./${file}?v=${version}"`));
   }
+  const { coverageLandscape } = require('../frontend/js/components/coverage-landscape.js');
+  const mountain = coverageLandscape(100, { decorative:true });
   for (const html of [home, calculator]) {
+    assert.ok(html.includes(mountain), 'public pages render the shared summit at build time');
+    assert.doesNotMatch(html, /journey\.svg|生活費覆蓋達標/);
     for (const file of ['theme.css', 'theme.js']) {
       assert.equal(html.split(file+'?v=').length, 2);
     }
@@ -83,7 +87,7 @@ test('Pages build publishes fresh runtime assets and removes stale or personal f
   for (const dir of [output, localOutput]) {
     const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
     assert.equal(html.includes('name="stock-journey-storage"'), dir === output);
-    for (const file of ['app.bundle.js', 'styles.css', 'theme.css', 'theme.js', ...(dir === output ? ['journey.svg'] : [])]) {
+    for (const file of ['app.bundle.js', 'styles.css', 'theme.css', 'theme.js']) {
       const version = require('node:crypto').createHash('sha256')
         .update(fs.readFileSync(path.join(dir, file))).digest('hex').slice(0, 16);
       assert.ok(html.includes(`"./${file}?v=${version}"`));
