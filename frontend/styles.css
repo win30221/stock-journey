@@ -351,9 +351,11 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
   --trail-water: #87bada;
   --trail-shallows: #2f7397;
   --trail-pole: #b5d3ea;
-  --trail-path: #6587a6;
-  --trail-gold: #ffd07a;
+  --trail-path: #547390;
+  --trail-gold: #dfae65;
 }
+:root[data-theme="dark"] .trail-flag { opacity: .8; }
+:root[data-theme="dark"] .trail-glow { opacity: .65; }
 .trail-position circle { transform: scale(var(--marker-scale, 1)); }
 .trail-night, :root[data-theme="dark"] .trail-day { display: none; }
 :root[data-theme="dark"] .trail-night { display: inline; }

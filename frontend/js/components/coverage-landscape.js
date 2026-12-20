@@ -119,7 +119,7 @@ function routeMarker({ x, y, route, stage }) {
       ${stage === 5 ? '<path fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="m8-44 5 5 9-7"/>' : ''}
     </g>` : ''}
     <g class="trail-position" transform="translate(${x} ${y})">
-      <circle r="34" fill="url(#sj-glow)"/>
+      <circle class="trail-glow" r="34" fill="url(#sj-glow)"/>
       <circle r="11" fill="#16304c" opacity=".85"/>
       <circle r="8" fill="var(--trail-gold)"/>
       <circle r="4" fill="#fffae4"/>

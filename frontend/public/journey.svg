@@ -15,11 +15,19 @@
       .slope { fill: #233f6b; }
       .pines { fill: #1a3456; }
       .hill { fill: #112746; }
-      .trail { fill: #53869a; }
+      .trail { fill: #43768a; }
+      .road { fill: #547390; }
+      .completed { fill: #dfae65; }
+      .flag { opacity: .8; }
+      .pole { stroke: #b5d3ea; }
+      .glow { opacity: .65; }
       .near { fill: #07182e; }
     }
   </style>
   <defs>
+    <radialGradient id="waypoint">
+      <stop stop-color="#ffba4c" stop-opacity=".8"/><stop offset="1" stop-color="#ffc360" stop-opacity="0"/>
+    </radialGradient>
     <linearGradient id="sky" x2="0" y2="1">
       <stop style="stop-color: var(--top, #c5e5ff)"/><stop offset=".56" style="stop-color: var(--horizon, #fff6df)"/><stop offset="1" style="stop-color: var(--base, #ffffff)"/>
     </linearGradient>
@@ -82,16 +90,20 @@
   </g>
   <path class="hill" fill="#143c66" d="M439 600 622 572 722 540 807 492 870 426 900 405 943 406 974 421 1080 405V600Z"/>
   <path class="trail" fill="#3c8597" d="M454 600 622 572 722 540 807 492 870 426 900 405 943 406 976 424 905 423 858 462 827 507 690 575Z"/>
-  <path fill="#ffd58b" d="M654 600Q699 560 789 544T829 504Q814 491 873 464T891 429L913 409 897 429Q942 442 880 468T848 505Q916 542 813 559T739 600Z"/>
-  <g fill="none" stroke="#123354" stroke-linecap="round" stroke-linejoin="round">
-    <path class="day" stroke-width="3" d="M660 106q9-2 15 5 1-7 10-10m-65 32q6-1 10 4 2-6 8-7m58-54q6-2 11 3 2-6 8-7"/>
-    <path stroke-width="6" d="M915 374 912 390 900 404m15-30 8 12 1 19m-11-48-12 10-7-4"/>
-    <path stroke-width="2" d="M895 363 888 410"/>
+  <path class="road" fill="#93b9cf" d="M856 478Q920 448 891 429L910 408H918L902 429Q938 445 864 486Z"/>
+  <path class="completed" fill="#ffbc50" d="M654 600Q699 560 789 544T829 504Q814 491 856 478L864 486Q847 491 848 505Q916 542 813 559T739 600Z"/>
+  <g transform="translate(859 481)">
+    <circle class="glow" r="50" fill="url(#waypoint)"/>
+    <circle r="17" fill="#16304c" opacity=".85"/>
+    <circle class="completed" r="12" fill="#ffbc50"/>
+    <circle r="6" fill="#fffae4"/>
   </g>
-  <circle cx="914" cy="341" r="7" fill="#123354"/>
-  <path fill="#fd913e" d="M905 353Q914 344 922 352L926 375 903 376Z"/>
-  <rect x="917" y="351" width="12" height="21" rx="5" fill="#173a62"/>
-  <path fill="#ffd16a" d="M905 348h15l3 6-18-1z"/>
+  <g class="flag" transform="translate(913 409)">
+    <path class="pole" d="M0 0v-68" stroke="#102c50" stroke-width="4" stroke-linecap="round"/>
+    <path fill="#ffb343" d="M2-65C21-75 30-53 51-61L39-48 51-36C27-28 20-49 2-40Z"/>
+    <circle cy="-69" r="4" fill="#ffc966"/>
+  </g>
+  <path class="day" stroke="#123354" stroke-linecap="round" fill="none" stroke-width="3" d="M660 106q9-2 15 5 1-7 10-10m-65 32q6-1 10 4 2-6 8-7m58-54q6-2 11 3 2-6 8-7"/>
   <g class="near" fill="#0a2c52">
     <use xlink:href="#grove" transform="translate(978 342) scale(1.6)"/>
     <use xlink:href="#fir" transform="translate(1054 259) scale(3.1)"/>

@@ -228,6 +228,7 @@ test('budget onboarding opens the form directly and renders a useful blank state
     await page.locator('#cancelBudgetEdit').click();
   }
   await page.locator('#startBudget').click();
+  await page.waitForFunction(() => document.activeElement?.id === 'budgetName');
   await page.locator('#budgetName').fill('測試月支出');
   await page.locator('#budgetAmount').fill('12345');
   await page.locator('#budgetItemForm button[type="submit"]').click();
@@ -530,6 +531,7 @@ test('public SEO content is readable before JavaScript runs', async t => {
   t.after(() => page.context().close());
   await page.goto(origin+'/dist/');
   assert.match(await page.title(), /存股退休.*退休金試算/);
+  assert.ok(await page.locator('.home-landscape').evaluate(image => image.complete && image.naturalWidth > 0));
   assert.match(await page.locator('h1').innerText(), /我幾歲能退休/);
   assert.match(await page.locator('#features').innerText(), /股息現金流/);
   assert.match(await page.locator('meta[name="description"]').getAttribute('content'), /生活費/);
@@ -759,6 +761,8 @@ test('populated overview shares its day/night scene and retirement result across
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert.equal(await scene.locator('.trail-night').isVisible(), width <= 390);
     assert.equal(await scene.locator('.trail-day').isVisible(), width > 390);
+    const glow = await scene.locator('.trail-glow').evaluate(el => Number(getComputedStyle(el).opacity));
+    assert.ok(colorScheme === 'dark' ? glow > 0 && glow < 1 : glow === 1);
     const marker = await scene.locator('.trail-position').boundingBox();
     const frame = await scene.boundingBox();
     const label = await page.locator('.blue-goal-value').boundingBox();
