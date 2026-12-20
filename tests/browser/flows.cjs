@@ -1096,7 +1096,7 @@ test('populated overview shares its day/night scene and retirement result across
   assert.match(await metrics.nth(2).innerText(), /2026 年預計再入帳[\s\S]*60,000 元/);
   const retirement = page.getByRole('region', {name:'退休時間試算'});
   const answer = await retirement.locator('.overview-retirement-answer strong').innerText();
-  assert.match(answer, /最快 \d+ 歲退休/);
+  assert.match(answer, /\d+ 歲可退休/);
   assert.match(await retirement.innerText(), /退休時預估資產/);
   assert.equal(await retirement.locator('details').getAttribute('open'), null);
   for (const width of [1360, 805, 390, 320]) {
@@ -1110,15 +1110,24 @@ test('populated overview shares its day/night scene and retirement result across
     assert.equal(await scene.locator('.trail-day').isVisible(), width > 390);
     const glow = await scene.locator('.trail-glow').evaluate(el => Number(getComputedStyle(el).opacity));
     assert.ok(colorScheme === 'dark' ? glow > 0 && glow < 1 : glow === 1);
-    const summary = await page.locator('.overview-summary').boundingBox();
     const estimate = await retirement.boundingBox();
+    const coverage = await page.locator('.blue-goal-card').boundingBox();
+    const kpis = await page.locator('.blue-kpis').boundingBox();
     const trend = await page.locator('.asset-trend-panel').boundingBox();
-    assert.ok(summary.y + summary.height <= estimate.y && estimate.y + estimate.height <= trend.y);
-    assert.ok(estimate.height < (width === 1360 ? 260 : 440), 'compact retirement estimate at '+width);
+    if (width === 1360) {
+      assert.equal(estimate.y, coverage.y);
+      assert.ok(estimate.x + estimate.width < coverage.x);
+    } else {
+      assert.ok(estimate.y + estimate.height < coverage.y, 'retirement first at '+width);
+    }
+    assert.ok(Math.max(estimate.y + estimate.height, coverage.y + coverage.height) < kpis.y);
+    assert.ok(kpis.y + kpis.height < trend.y);
+    assert.ok(estimate.height < 440, 'compact retirement estimate at '+width);
     const marker = await scene.locator('.trail-position').boundingBox();
     const frame = await scene.boundingBox();
     const label = await page.locator('.blue-goal-value').boundingBox();
-    assert.ok(marker.height >= 20 && marker.x > label.x + label.width);
+    assert.ok(frame.y + frame.height <= label.y);
+    assert.ok(marker.height >= 20 && marker.x >= frame.x && marker.x + marker.width <= frame.x + frame.width);
     assert.ok(marker.y >= frame.y && marker.y + marker.height <= frame.y + frame.height);
     assert.ok(await page.locator('.trend-milestone-label').evaluateAll(labels => {
       const boxes = labels.map(el => el.getBoundingClientRect());
@@ -1128,12 +1137,17 @@ test('populated overview shares its day/night scene and retirement result across
   }
   await page.locator('[data-trend-frequency="day"]').click();
   assert.equal(await page.locator('[data-trend-frequency="day"]').getAttribute('aria-pressed'), 'true');
-  await page.locator('.overview-assumptions summary').click();
+  const assumptions = retirement.locator('.overview-assumptions summary');
+  const timeline = retirement.locator('.overview-retirement-timeline');
+  assert.ok(await timeline.isHidden());
+  await assumptions.click();
+  assert.ok(await timeline.isVisible());
   assert.ok(await page.locator('.overview-retirement-assumptions').isVisible());
   assert.match(await retirement.locator('.overview-retirement-assumptions').innerText(), /每月投入 20,000 元.*提領率上限/);
   await retirement.locator('[data-page="retirement-calculator"]').click();
   assert.equal(await page.locator('.projection-hero strong').innerText(), answer.match(/\d+ 歲/)[0]);
   await page.goBack();
+  await assumptions.click();
   await retirement.locator('[data-page="budget"]').click();
   await page.locator('.budget-page').waitFor();
   await page.goBack();
