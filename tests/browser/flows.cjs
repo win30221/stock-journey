@@ -752,7 +752,9 @@ test('populated overview shares its day/night scene and retirement result across
   assert.equal(await metrics.nth(2).locator('strong').innerText(), await page.locator('.overview-retirement-answer strong').innerText());
   for (const width of [1360, 805, 390, 320]) {
     await page.setViewportSize({width,height:860});
-    await page.emulateMedia({ colorScheme:width <= 390 ? 'dark' : 'light' });
+    const colorScheme = width <= 390 ? 'dark' : 'light';
+    await page.emulateMedia({ colorScheme });
+    await page.waitForSelector(`html[data-theme="${colorScheme}"]`);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert.equal(await scene.locator('.trail-night').isVisible(), width <= 390);
