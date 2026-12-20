@@ -1,33 +1,79 @@
-// Two quadratic curves per quarter of retirement expense coverage.
-const start = [174, 237];
+// The foreground extends below the illustration. Start the progress marker
+// farther up the path so the glow is visible even on the narrowest card.
 const bends = [
-  [203, 218, 258, 218], [309, 217, 265, 196],
-  [226, 181, 320, 177], [397, 171, 355, 152],
-  [312, 134, 404, 129], [475, 124, 427, 109],
-  [401, 98, 458, 88], [478, 81, 488, 81],
+  [[124, 286], [146, 248], [207, 232], [245, 213]],
+  [[245, 213], [273, 199], [252, 192], [282, 177]],
+  [[282, 177], [321, 158], [375, 148], [399, 122]],
+  [[399, 122], [427, 92], [488, 81]],
 ];
-const summitPoint = bends.at(-1).slice(2);
-const trail = `M${start} Q${bends.join(' ')}`;
+const summitPoint = bends.at(-1).at(-1);
+const startDistance = 75;
+
+function interpolate(a, b, t) {
+  return a.map((value, axis) => value + (b[axis] - value) * t);
+}
+
+function curvePoint(points, t) {
+  while (points.length > 1) {
+    points = points.slice(1).map((next, i) => interpolate(points[i], next, t));
+  }
+  return points[0];
+}
+
+function coordinates(point) {
+  return point.map(value => Number(value.toFixed(2))).join(',');
+}
+
+// Sample once, including during the static Pages build. The same centerline
+// determines the taper, the distance travelled, and the position of the light.
+function buildTrail() {
+  const points = [bends[0][0]];
+  const distances = [0];
+  const samples = 20;
+  for (const bend of bends) {
+    for (let step = 1; step <= samples; step++) {
+      const [x, y] = curvePoint(bend, step / samples);
+      const [prevX, prevY] = points.at(-1);
+      distances.push(distances.at(-1) + Math.hypot(x - prevX, y - prevY));
+      points.push([x, y]);
+    }
+  }
+
+  const length = distances.at(-1);
+  const left = [], right = [];
+  for (const [i, [x, y]] of points.entries()) {
+    const [ax, ay] = points[Math.max(0, i - 1)];
+    const [bx, by] = points[Math.min(points.length - 1, i + 1)];
+    const distance = distances[i];
+    const width = 1.35 + 2.5 * (1 - distance / length) + 9 * Math.exp(-distance / 53);
+    const scale = width / Math.hypot(bx - ax, by - ay);
+    const nx = (ay - by) * scale;
+    const ny = (bx - ax) * scale;
+    left.push(coordinates([x - nx * .87, y - ny * .87]));
+    right.push(coordinates([x + nx * .83, y + ny * .83]));
+  }
+  const center = points.map(coordinates);
+  return {
+    points, distances, length, center,
+    path: `M${center.join(' ')}`,
+    outline: `M${left.join(' ')} ${right.reverse().join(' ')}Z`,
+    edge: `M${left.join(' ')}`,
+  };
+}
+
+const trail = buildTrail();
 
 export function coveragePosition(coverage) {
   const value = Number.isFinite(coverage) ? Math.max(0, Math.min(coverage, 100)) : 0;
-  const distance = value / 100 * bends.length;
-  const index = Math.min(Math.floor(distance), bends.length - 1);
-  const [x, y] = index ? bends[index - 1].slice(2) : start;
-  const [cx, cy, endX, endY] = bends[index];
-  const t = distance - index;
-  // Split the current quadratic at t. The colored trail and its endpoint
-  // stay on the original path, including between the four milestones.
-  const u = 1 - t;
-  const controlX = u * x + t * cx;
-  const controlY = u * y + t * cy;
-  const pointX = u * controlX + t * (u * cx + t * endX);
-  const pointY = u * controlY + t * (u * cy + t * endY);
-  const completed = [...bends.slice(0, index), [controlX, controlY, pointX, pointY]];
+  const distance = startDistance + (trail.length - startDistance) * (value / 100);
+  const end = trail.distances.findIndex(d => d >= distance);
+  const from = trail.distances[end - 1];
+  const t = (distance - from) / (trail.distances[end] - from);
+  const [x, y] = interpolate(trail.points[end - 1], trail.points[end], t);
+  const completed = [...trail.center.slice(0, end), coordinates([x, y])];
   return {
-    x: pointX,
-    y: pointY,
-    route: `M${start} Q${completed.join(' ')}`,
+    x, y,
+    route: `M${completed.join(' ')}`,
     stage: value === 0 ? 0 : 1 + Math.floor(value / 25),
   };
 }
@@ -102,17 +148,21 @@ function ridge(stage) {
     ${pines([[407,251,1.1],[427,240,1.55],[453,225,1.12],[471,224,1.8],[511,217,2.25],[536,216,1.45],[558,214,2.6]],'var(--trail-pine)')}
     <path fill="var(--trail-near)" d="M425 280Q483 241 560 220V280H425ZM0 250 114 239 201 280H0Z"/>
     ${pines([[481,264,1.4],[509,259,1.9],[543,255,stage < 2 ? 3.8 : 2.7],[79,257,1.4],[114,261,1.9],[137,264,1.05]],'var(--trail-near)')}
-    <g fill="none" stroke-linecap="round">
-      <path d="${trail}" stroke="#0a2645" stroke-opacity=".48" stroke-width="11"/>
-      <path class="trail-route" d="${trail}" stroke="var(--trail-path)" stroke-width="8"/>
-    </g>
-    <path fill="${stage ? 'var(--trail-gold)' : 'var(--trail-path)'}" d="M104 280Q112 259 172 233L177 240Q157 251 143 280Z"/>`;
+    <g fill="var(--trail-earth)" opacity=".48">
+      <ellipse cx="130" cy="264" rx="3" ry="1.2"/><ellipse cx="152" cy="269" rx="3" ry="1.2"/>
+      <ellipse cx="164" cy="259" rx="2.4" ry="1"/><ellipse cx="183" cy="245" rx="2" ry=".9"/>
+      <ellipse cx="192" cy="231" rx="1.8" ry=".7"/><ellipse cx="226" cy="214" rx="1.5" ry=".6"/>
+    </g>`;
 }
 
 function routeMarker({ x, y, route, stage }, decorative) {
   const reached = stage === 5 && !decorative;
   return `
-    ${stage > 0 ? `<path class="trail-completed" d="${route}" stroke="var(--trail-gold)" stroke-width="8" stroke-linecap="round" fill="none"/>` : ''}
+    <g clip-path="url(#sj-road)" fill="none" stroke-width="24" stroke-linejoin="round">
+      <path class="trail-route" d="${trail.path}" stroke="var(--trail-path)"/>
+      ${stage > 0 ? `<path class="trail-completed" d="${route}" stroke="url(#sj-ridge-tone)"/>` : ''}
+      <path d="${trail.edge}" stroke="var(--trail-edge)" stroke-width="2" opacity=".48"/>
+    </g>
     ${stage === 0 ? `<g transform="translate(206 222)">
       <path stroke="#542f25" stroke-width="4" d="M0 2v-34"/>
       <path fill="#ffb155" stroke="#6b432a" stroke-width="1.5" d="M-9-30H12L19-24 12-18H-9Z"/>
@@ -139,6 +189,12 @@ export function coverageLandscape(coverage, { decorative = false } = {}) {
   return `<div class="journey-landscape${decorative ? '' : ' overview-landscape'}" data-stage="${stage}">
   <svg viewBox="0 0 560 280" ${accessibility}>
     <defs>
+      <clipPath id="sj-road"><path d="${trail.outline}"/></clipPath>
+      <linearGradient id="sj-ridge-tone" gradientUnits="userSpaceOnUse" x1="124" y1="286" x2="488" y2="81">
+        <stop stop-color="var(--trail-earth)"/>
+        <stop offset=".53" stop-color="var(--trail-blend)"/>
+        <stop offset="1" stop-color="var(--trail-crest)"/>
+      </linearGradient>
       <linearGradient id="sj-sky" gradientUnits="userSpaceOnUse" x2="0" y2="182">
         <stop stop-color="var(--trail-sky)"/><stop offset="1" stop-color="var(--trail-horizon)"/>
       </linearGradient>

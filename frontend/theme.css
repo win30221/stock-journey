@@ -262,12 +262,17 @@ sj-theme[variant="choices"] label:has(:checked)::after {
   --trail-water: #dcf4ff;
   --trail-shallows: #62b3c6;
   --trail-pole: #102c50;
-  --trail-path: #93b9cf;
+  --trail-earth: #d6bd8c;
+  --trail-blend: #bec6aa;
+  --trail-crest: #9dc5bb;
+  --trail-edge: #efe0ba;
+  --trail-path: #82aaca;
   --trail-gold: #ffbc50;
   position: absolute;
   z-index: -1;
   inset: 0 0 0 auto;
   container-type: size;
+  overflow: hidden;
   background: var(--trail-sky);
   mask-image: linear-gradient(90deg, transparent, black 29%);
   pointer-events: none;
@@ -297,6 +302,10 @@ sj-theme[variant="choices"] label:has(:checked)::after {
   --trail-water: #87bada;
   --trail-shallows: #2f7397;
   --trail-pole: #b5d3ea;
+  --trail-earth: #b09a78;
+  --trail-blend: #9ea89b;
+  --trail-crest: #80aaa9;
+  --trail-edge: #d2b686;
   --trail-path: #547390;
   --trail-gold: #dfae65;
 }

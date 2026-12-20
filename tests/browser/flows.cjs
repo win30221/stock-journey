@@ -813,7 +813,41 @@ test('public pages share the overview mountain without JavaScript in both themes
   }
 });
 
-test('the overview route ends at the flag and gold reaches it only at the goal', async t => {
+test('the ridge narrows toward the summit and the completed trail follows the light', async t => {
+  const page = await newPage(t);
+  const { coverageLandscape } = await import('../../frontend/js/components/coverage-landscape.js');
+  await page.goto('about:blank');
+  const lengths = [];
+  for (const coverage of [1, 25, 50, 75, 99.99, 100]) {
+    await page.setContent(coverageLandscape(coverage));
+    const result = await page.evaluate(() => {
+      const route = document.querySelector('.trail-route');
+      const outline = document.querySelector('#sj-road path');
+      const completed = document.querySelector('.trail-completed');
+      const light = document.querySelector('.trail-position').transform.baseVal.consolidate().matrix;
+      const length = completed.getTotalLength();
+      const end = completed.getPointAtLength(length);
+      const near = route.getPointAtLength(route.getTotalLength() * .1);
+      const far = route.getPointAtLength(route.getTotalLength() * .9);
+      return {
+        length,
+        error: Math.hypot(light.e - end.x, light.f - end.y),
+        onTrail: outline.isPointInFill(end),
+        wideNear: outline.isPointInFill(new DOMPoint(near.x, near.y + 4)),
+        wideFar: outline.isPointInFill(new DOMPoint(far.x, far.y + 4)),
+      };
+    });
+    assert.ok(result.error < .02, 'light at the end of the completed path at '+coverage);
+    if (coverage < 100) assert.ok(result.onTrail);
+    assert.ok(result.wideNear && !result.wideFar);
+    lengths.push(result.length);
+  }
+  const [, quarter, half, threeQuarters, , total] = lengths;
+  assert.ok(Math.abs((half - quarter) - (total - threeQuarters)) < .05);
+  assert.ok(Math.abs((threeQuarters - half) - (total - threeQuarters)) < .05);
+});
+
+test('the overview route ends at the flag and the light reaches it only at the goal', async t => {
   const page = await newPage(t);
   const { coverageLandscape } = await import('../../frontend/js/components/coverage-landscape.js');
   await page.goto('about:blank');
@@ -829,6 +863,6 @@ test('the overview route ends at the flag and gold reaches it only at the goal',
       });
     });
     assert.ok(distances[0] < 0.1, 'the whole trail ends at the flag');
-    assert.equal(distances[1] < 0.1, coverage >= 100, 'gold reaches the flag only at the goal');
+    assert.equal(distances[1] < 0.1, coverage >= 100, 'completed path reaches the flag only at the goal');
   }
 });

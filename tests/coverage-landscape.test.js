@@ -17,6 +17,7 @@ test('the trail uses unrounded coverage and stops at both ends', async () => {
   let previous = start;
   for (let i = 1; i <= 1000; i++) {
     const next = coveragePosition(i / 10);
+    assert.ok(next.y < previous.y, 'the light climbs at '+i/10);
     assert.ok(Math.hypot(next.x - previous.x, next.y - previous.y) < 2, 'continuous walk at '+i/10);
     previous = next;
   }
