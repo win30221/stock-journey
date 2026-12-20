@@ -1874,11 +1874,47 @@ function bindDividendTooltip() {
 }
 
 function marketSyncPanel(summary = marketSyncSummary()) {
-  const synced=marketCaches.filter(cache=>cache.lastSuccessAt||cache.syncedAt);
-  const lastSuccess=synced.length?new Date(Math.max(...synced.map(cache=>new Date(cache.lastSuccessAt||cache.syncedAt)))):null;
-  return `<section class="panel market-sync-panel"><div class="panel-title"><div><p class="eyebrow">公開資料快取</p><h2>市場資料同步</h2><p>首次匯入會立即同步至最近完整收盤日；當日日股價由 FinMind 約 17:30 更新，系統會從 17:30 開始自動增量同步。若當日股價尚未取得，會保留舊價格並以 5、10、20、40 分鐘及最多每 60 分鐘重試；跨午夜後改於下一個排程檢查，個股無報價也不會誤標為完成。價格與配息分開記錄狀態，失敗不會清除舊快取。</p></div><button class="primary" id="marketSync" ${marketSyncInProgress?'disabled aria-busy="true"':''}>${escapeHtml(syncProgress || '重新整理全部市場資料')}</button></div><div class="diagnostic"><span>完整／持有股票</span><b>${summary.readyCount}／${summary.symbols.length} 檔</b><span>預期檢查至</span><b>${escapeHtml(summary.target)}</b><span>最新實際收盤</span><b>${escapeHtml(summary.latestDate||'尚未取得')}</b><span>最後成功</span><b>${lastSuccess?lastSuccess.toLocaleString('zh-TW'):'尚未同步'}</b>${summary.errorCount?`<span>需重試</span><b class="diagnostic-error">${summary.errorCount} 檔（已保留舊資料）</b>`:''}</div></section>`;
+  const successTimes = marketCaches
+    .map(cache => Date.parse(cache.lastSuccessAt || cache.syncedAt))
+    .filter(Number.isFinite);
+  const lastSuccess = successTimes.length
+    ? new Date(Math.max(...successTimes)).toLocaleString('zh-TW', {timeZone:'Asia/Taipei', hour12:false})
+    : '尚未同步';
+  const status = {
+    SYNCING:'同步中', EMPTY:'尚未匯入持股', PARTIAL:`${summary.errorCount} 檔需重試`,
+    WAITING_FOR_CLOSE:'等待今日收盤', READY:'已同步', STALE:'部分待更新', PENDING:'等待同步',
+  }[summary.state];
+  const tone = summary.state === 'READY' ? 'is-ready' : summary.state === 'PARTIAL' ? 'has-error' : '';
+  const expanded = document.querySelector('.market-schedule')?.open;
+  return `<section class="panel market-sync-panel" aria-labelledby="market-sync-title">
+    <div class="market-heading">
+      <div class="market-heading-title">
+        <h2 id="market-sync-title">市場資料同步</h2>
+        <span class="sync-chip ${tone}" role="status">${status}</span>
+      </div>
+      <button type="button" class="primary" id="marketSync" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ''}>
+        ${navIcon('market-data')}${escapeHtml(syncProgress || '重新整理全部市場資料')}
+      </button>
+    </div>
+    <dl class="market-sync-facts">
+      <div><dt>已完成同步</dt><dd>${summary.readyCount} <span>/ ${summary.symbols.length} 檔持股</span></dd></div>
+      <div><dt>預期檢查至</dt><dd>${escapeHtml(summary.target)}</dd></div>
+      <div><dt>最新實際收盤</dt><dd>${escapeHtml(summary.latestDate || '尚未取得')}</dd></div>
+      <div><dt>上次成功（台北）</dt><dd>${escapeHtml(lastSuccess)}</dd></div>
+    </dl>
+    ${summary.errorCount ? `<p class="market-retry" role="status">${summary.rows.filter(row => row.errors.length)
+      .map(row => escapeHtml(row.symbol)).join('、')} 尚有資料待更新，已保留舊資料。</p>` : ''}
+    <details class="market-schedule" ${expanded ? 'open' : ''}>
+      <summary>自動更新與重試方式</summary>
+      <p>首次匯入交易時會同步到最近完整收盤日。FinMind 約在交易日 17:30 更新股價，系統從 17:30 起自動補齊新資料。</p>
+      <p>若當日尚無報價，會保留舊價格，依序間隔 5、10、20、40 分鐘重試，之後最多每 60 分鐘重試一次。跨日後會在下個排程檢查。股價與配息分開記錄，缺少報價的股票不會標為完成。</p>
+    </details>
+  </section>`;
 }
-function marketDataPage() { return `${marketSyncPanel()}${marketBrowser.render()}`; }
+function marketDataPage() {
+  const summary = marketSyncSummary();
+  return `<div class="market-page">${marketSyncPanel(summary)}${marketBrowser.render(summary)}</div>`;
+}
 function settingSwitch(id, title, description, checked, extraClass = '') { return `<label class="setting-switch ${extraClass}"><input type="checkbox" id="${id}" data-setting-control ${checked?'checked':''} /><span class="setting-switch-copy"><b>${title}</b><small>${description}</small></span><span class="setting-switch-track" aria-hidden="true"></span></label>`; }
 function trendEventMarkerSettingInputs() { return TREND_EVENT_MARKER_SETTINGS.map(({id,label})=>settingSwitch(id,label,'在走勢圖上標記這類交易。',settings[id] ?? true)).join(''); }
 function chartSettingsPanel() {

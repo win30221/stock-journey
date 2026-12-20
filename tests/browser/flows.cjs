@@ -429,6 +429,67 @@ test('budget preferences preserve draft controls and navigation restores the uns
   assert.equal(data.budgetPlans[0].selectedTarget, 'NEEDS_ONLY');
 });
 
+test('market data keeps raw quotes, split-adjusted changes, dividends and usable filters on phones', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  const price = (date, close) => ({date,close,open:close-1,high:close+1,low:close-2,volume:12345678});
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    settings:[{...createDefaultSettings(),marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
+    transactions:[{id:'buy',symbol:'0050',quantity:1000,price:60,date:'2025-01-02',fee:10,acquisitionType:'MANUAL_BUY'}],
+    marketCache:[{
+      id:'finmind:0050',symbol:'0050',name:'元大台灣50',
+      prices:[price('2025-05-06',210),price('2025-10-09',250),price('2026-12-17',300),price('2026-12-18',75)],
+      dividendSchemaVersion:2,splitCheckedThrough:'2026-12-18',splits:[{date:'2026-12-18',ratio:4,type:'分割'}],
+      dividendCheckedThrough:'2026-12-18',dividendCoverageFrom:'2024-01-01',
+      dividends:[{exDate:'2026-07-01',paymentDate:'2026-08-07',announcementDate:'2026-06-25',cash:1.8,stock:0.56}],
+      lastSuccessAt:'2026-12-18T10:03:50Z',
+    },{id:'finmind:0056',symbol:'0056',name:'元大高股息',prices:[],dividends:[]}],
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#market-data');
+  const symbol = page.locator('#marketSymbol');
+  const year = page.locator('#marketPriceYear');
+  const month = page.locator('#marketPriceMonth');
+  const daily = page.locator('#marketPrices tbody');
+  const events = page.locator('#marketDividends tbody');
+  await symbol.waitFor();
+  assert.match(await page.locator('.market-sync-facts').innerText(), /18:03:50/);
+  assert.match(await page.locator('.market-move').innerText(), /0\.00%/);
+  assert.match(await daily.innerText(), /300 元/);
+  assert.match(await daily.innerText(), /分割／面額變更/);
+  assert.match(await events.innerText(), /0\.56/);
+  await page.locator('.split-events summary').click();
+  assert.match(await page.locator('.split-events').innerText(), /股數 × 4/);
+  for (const width of [1360,1024,805,390,320]) {
+    const colorScheme = width === 1024 || width === 390 ? 'dark' : 'light';
+    await page.setViewportSize({width,height:830});
+    await page.emulateMedia({colorScheme});
+    await page.locator('html[data-theme="'+colorScheme+'"]').waitFor();
+    assert.ok(await page.locator('.market-page, .market-page .panel, .market-page .price-table-wrap').evaluateAll(nodes =>
+      document.documentElement.scrollWidth <= innerWidth && nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
+    assert.equal(await daily.locator('td:visible').count(), 12);
+    assert.equal(await events.locator('td:visible').count(), 5);
+  }
+  await page.locator('[data-market-target="marketDividends"]').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'marketDividends');
+  await year.selectOption('2025');
+  assert.equal(await month.inputValue(), '10');
+  await month.selectOption('05');
+  assert.match(await daily.innerText(), /2025-05-06/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'marketPriceMonth');
+  await symbol.selectOption('0056');
+  assert.match(await page.locator('.market-browser').innerText(), /無持股・快取保留/);
+  assert.equal(await month.count(), 0);
+  await symbol.selectOption('0050');
+  assert.equal(await year.inputValue(), '2026');
+  assert.equal(await month.inputValue(), '12');
+});
+
+
 test('dividend calendar shows split payment status, year totals and per-event details on desktop and mobile', async t => {
   const page = await newPage(t);
   const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
@@ -539,7 +600,9 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   }
   await row.locator('[data-trend-transaction]').click();
   await page.locator('#holdingTrendTitle').waitFor();
+  await page.locator('[data-close-holding-trend]:focus').waitFor();
   await page.keyboard.press('Escape');
+  await page.locator('#holdingTrendBackdrop').waitFor({state:'detached'});
   await row.locator('[data-edit-transaction]').click();
   await page.locator('#transactionQuantity').fill('1100');
   await page.locator('#saveTransaction').click();
