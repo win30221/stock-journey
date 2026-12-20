@@ -55,6 +55,15 @@ async function newPage(t) {
   t.after(async () => { await context.close(); assert.deepEqual(errors, []); });
   return page;
 }
+async function assertThinFrame(locator) {
+  const frame = await locator.evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.borderWidth, css.borderStyle, css.borderColor, getComputedStyle(el.closest('main').querySelector('.panel')).borderTopColor];
+  });
+  const [width, style, color, panelColor] = frame;
+  assert.deepEqual([width, style, color], ['1px', 'solid', panelColor]);
+}
+
 function navigate(page, route) { return page.locator(`aside button[data-page="${route}"]`).click(); }
 async function exportBackup(page) {
   const pending = page.waitForEvent('download');
@@ -232,6 +241,7 @@ test('retirement chart keeps its selected year and readable details across theme
       const svg = document.querySelector('.projection-chart-svg');
       return svg.viewBox.baseVal.width === svg.clientWidth;
     });
+    await assertThinFrame(answer);
     assert.match(await readout.innerText(), /99 歲/);
     assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth));
     assert.ok(await chart.evaluate(el => {
@@ -250,6 +260,7 @@ test('retirement chart keeps its selected year and readable details across theme
   await page.locator('.projection-assumptions summary').click();
   await page.locator('[name="withdrawalRate"]').fill('0');
   assert.match(await answer.innerText(), /100 歲前尚未達標/);
+  await assertThinFrame(answer);
   assert.equal(await chart.locator('.projection-retirement-label').count(), 0);
   await chart.press('Home');
   await page.getByRole('button',{name:'下一年',exact:true}).click();
@@ -279,6 +290,8 @@ test('budget onboarding opens the form directly and renders a useful blank state
     await page.locator('#budgetName').waitFor();
     assert.equal(new URL(page.url()).hash, '#budget');
     await page.waitForFunction(() => document.activeElement?.id === 'budgetName');
+    await assertThinFrame(page.locator('.budget-mode-explanation:visible'));
+    assert.equal(await page.locator('.budget-mode-card.selected').evaluate(el => getComputedStyle(el).boxShadow), 'none');
     await page.locator('#cancelBudgetEdit').click();
     assert.ok(await page.getByText('尚未設定', {exact:true}).isVisible());
     assert.equal(await page.locator('#budgetGoalSettings').getAttribute('open'), null);
@@ -350,6 +363,7 @@ test('budget composition tracks the selected target, buffer and active items on 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert.ok(await page.locator('.budget-summary-grid, .budget-item, .buffer-controls')
       .evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
+    await assertThinFrame(page.locator('.budget-summary-grid'));
     assert.ok(await page.locator('.budget-breakdown .budget-buffer strong').isVisible());
   }
   const first = page.locator('.budget-item').first();
