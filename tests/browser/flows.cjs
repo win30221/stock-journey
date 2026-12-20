@@ -243,6 +243,78 @@ test('budget onboarding opens the form directly and renders a useful blank state
   assert.equal(await page.locator('#budgetItemForm').count(), 0);
 });
 
+test('budget composition tracks the selected target, buffer and active items on desktop and phone', async t => {
+  const page = await newPage(t);
+  const {createDefaultSettings} = await import('../../frontend/js/app/settings.js');
+  const items = [
+    ['房租', 'NEED', 12000], ['餐費', 'NEED', 6000], ['旅遊', 'WANT', 2000],
+  ].map(([name, bucket, occurrenceAmount], i) => ({
+    id:'expense'+i, planId:'default', name, bucket, sortOrder:i, category:'OTHER', occurrenceAmount,
+    isActive:true, frequency:'MONTHLY', intervalCount:1, calculationMode:'RECURRING', adjustForInflation:false,
+  }));
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      const storageKey = 'srd-file-fallback:'+key;
+      if (!localStorage.getItem(storageKey)) localStorage.setItem(storageKey, JSON.stringify(value));
+    }
+  }, {
+    settings:[createDefaultSettings()], budgetItems:items,
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_AND_WANTS',bufferRateBps:0}],
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#budget');
+  const total = page.locator('.budget-total strong');
+  await total.filter({hasText:'20,000 元'}).waitFor();
+  const bar = page.locator('.budget-allocation');
+  const parts = () => bar.locator('span').evaluateAll(nodes => nodes.map(el => el.className));
+  assert.deepEqual(await parts(), ['budget-need','budget-want']);
+  const share = await bar.evaluate(el => el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width);
+  assert.ok(Math.abs(share - .9) < .001);
+  await page.locator('#budgetGoalSettings summary').click();
+  await page.locator('[data-buffer-rate="10"]').click();
+  await total.filter({hasText:'22,000 元'}).waitFor();
+  assert.deepEqual(await parts(), ['budget-need','budget-want','budget-buffer']);
+  assert.equal(await page.locator('.budget-group-exclusion').isVisible(), false);
+  await page.locator('#budgetTargetMode').selectOption('NEEDS_ONLY');
+  await total.filter({hasText:'19,800 元'}).waitFor();
+  assert.deepEqual(await parts(), ['budget-need','budget-buffer']);
+  assert.match(await page.locator('.budget-breakdown .is-excluded').innerText(), /2,000 元/);
+  assert.match(await page.locator('.budget-exclusion').innerText(), /未計入/);
+  assert.ok(await page.locator('.budget-group-exclusion').isVisible());
+  for (const width of [1360,805,390,320]) {
+    const colorScheme = width === 805 || width === 390 ? 'dark' : 'light';
+    await page.setViewportSize({width,height:900});
+    await page.emulateMedia({colorScheme});
+    await page.waitForSelector(`html[data-theme="${colorScheme}"]`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.ok(await page.locator('.budget-summary-grid, .budget-item, .buffer-controls')
+      .evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
+    assert.ok(await page.locator('.budget-breakdown .budget-buffer strong').isVisible());
+  }
+  const first = page.locator('.budget-item').first();
+  await page.locator('[data-budget-reorder]').click();
+  await page.getByRole('button', {name:'將餐費上移'}).click();
+  await first.locator('b').filter({hasText:'餐費'}).waitFor();
+  await page.locator('[data-budget-reorder]').click();
+  const more = first.locator('summary');
+  await more.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await first.locator('details').getAttribute('open'), null);
+  await more.click();
+  await first.locator('.budget-item-menu [data-budget-toggle]').click();
+  await total.filter({hasText:'13,200 元'}).waitFor();
+  await page.reload();
+  await total.filter({hasText:'13,200 元'}).waitFor();
+  assert.match(await first.innerText(), /餐費[\s\S]*已停用/);
+  await page.setViewportSize({width:1360,height:900});
+  await first.locator('.budget-inline-toggle').click();
+  await total.filter({hasText:'19,800 元'}).waitFor();
+  await first.locator('.budget-inline-delete').click();
+  await page.getByRole('button', {name:'刪除項目',exact:true}).click();
+  await total.filter({hasText:'13,200 元'}).waitFor();
+  await page.locator('#undoBudgetDelete').click();
+  await total.filter({hasText:'19,800 元'}).waitFor();
+});
+
 test('budget preferences preserve draft controls and navigation restores the unsubmitted item', async t => {
   const page = await newPage(t);
   await page.goto(origin+'/dist-local/#budget');

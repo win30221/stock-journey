@@ -558,11 +558,49 @@ function budgetSummary(asOfMonth = currentYearMonth()) { return calculateBudgetS
 function currentMonthlyTarget() { return budgetSummary().targetMonthly; }
 function projectionMonthlyContribution() { return normaliseProjectionSetting(settings.retirementMonthlyContribution,0,0,10000000); }
 function budgetItemCard(item, index, total) {
-  const annual=currentAnnualBudget(item), monthly=annual/12, bucket=item.bucket==='NEED'?'基本需要':'品質想要';
-  const cadence=item.calculationMode==='REPLACEMENT' ? `每 ${item.replacementCycleYears} 年汰換` : item.frequency==='EVERY_N_MONTHS' ? `每 ${item.intervalCount} 個月` : item.frequency==='EVERY_N_YEARS' ? `每 ${item.intervalCount} 年` : BUDGET_FREQUENCIES[item.frequency];
-  const safeId=escapeHtml(item.id), safeBucket=escapeHtml(item.bucket);
-  const itemName=escapeHtml(item.name), toggleLabel=item.isActive===false?'啟用':'停用';
-  return `<article class="budget-item ${item.isActive===false?'is-inactive':''}"><div class="budget-item-copy"><div><span class="budget-bucket ${item.bucket==='NEED'?'need':'want'}">${bucket}</span><span class="budget-category">${BUDGET_CATEGORIES[item.category] || '其他'}</span></div><b>${itemName}</b><small>${fmt(item.occurrenceAmount)}／${cadence}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</small><small class="budget-price-basis">${item.adjustForInflation===false?'固定金額 · 不隨通膨':`${escapeHtml(item.amountBaseMonth || currentYearMonth())} 幣值 · 隨通膨調整`}</small></div><div class="budget-item-values"><span>每月需求</span><strong>${fmt(monthly)}</strong><small>年 ${fmt(annual)}</small></div><div class="budget-item-actions"><div class="budget-order-controls"><button class="icon-order" aria-label="將${itemName}上移" title="上移" data-budget-move="up" data-budget-id="${safeId}" data-budget-bucket="${safeBucket}" ${index===0?'disabled':''}>↑</button><button class="icon-order" aria-label="將${itemName}下移" title="下移" data-budget-move="down" data-budget-id="${safeId}" data-budget-bucket="${safeBucket}" ${index===total-1?'disabled':''}>↓</button></div><button class="text-button budget-edit-action" data-budget-edit="${safeId}">編輯</button><button class="text-button budget-inline-toggle" data-budget-toggle="${safeId}">${toggleLabel}</button><button class="icon-danger budget-inline-delete" aria-label="刪除${itemName}" title="刪除" data-budget-delete="${safeId}">×</button><details class="budget-item-menu"><summary aria-label="${itemName}更多操作" title="更多操作">⋯</summary><div class="budget-item-menu-popover"><button type="button" data-budget-toggle="${safeId}">${toggleLabel}</button><button type="button" class="danger" data-budget-delete="${safeId}">刪除</button></div></details></div></article>`;
+  const annual = currentAnnualBudget(item);
+  const cadence = item.calculationMode === 'REPLACEMENT' ? `每 ${item.replacementCycleYears} 年汰換`
+    : item.frequency === 'EVERY_N_MONTHS' ? `每 ${item.intervalCount} 個月`
+    : item.frequency === 'EVERY_N_YEARS' ? `每 ${item.intervalCount} 年` : BUDGET_FREQUENCIES[item.frequency];
+  const safeId = escapeHtml(item.id);
+  const itemName = escapeHtml(item.name);
+  const inactive = item.isActive === false;
+  const toggleLabel = inactive ? '啟用' : '停用';
+  const basis = item.adjustForInflation === false ? '固定金額 · 不隨通膨'
+    : `${escapeHtml(item.amountBaseMonth || currentYearMonth())} 幣值 · 隨通膨調整`;
+  const orderButton = (direction, label, disabled) => `<button type="button" class="icon-order"
+    aria-label="將${itemName}${label}" title="${label}" data-budget-move="${direction}"
+    data-budget-id="${safeId}" data-budget-bucket="${escapeHtml(item.bucket)}" ${disabled ? 'disabled' : ''}>
+    ${direction === 'up' ? '↑' : '↓'}</button>`;
+  return `<article class="budget-item${inactive ? ' is-inactive' : ''}">
+    <div class="budget-item-copy">
+      <b>${itemName}</b><span class="budget-category">${BUDGET_CATEGORIES[item.category] || '其他'}</span>
+      ${inactive ? '<span class="budget-disabled">已停用</span>' : ''}
+    </div>
+    <div class="budget-item-detail">
+      <span>${escapeHtml(cadence)} ${fmt(item.occurrenceAmount)}</span>
+      <span class="budget-price-basis">${basis}</span>
+      ${item.note ? `<p>${escapeHtml(item.note)}</p>` : ''}
+    </div>
+    <div class="budget-item-values"><strong>${fmt(annual / 12)}<small>／月</small></strong><small>年 ${fmt(annual)}</small></div>
+    <div class="budget-item-actions">
+      ${budgetReorderMode ? `<div class="budget-order-controls">
+        ${orderButton('up', '上移', index === 0)}${orderButton('down', '下移', index === total - 1)}
+      </div>` : `
+      <button type="button" class="text-button budget-edit-action" data-budget-edit="${safeId}">編輯</button>
+      <button type="button" class="text-button budget-inline-toggle" data-budget-toggle="${safeId}">${toggleLabel}</button>
+      <button type="button" class="icon-danger budget-inline-delete" aria-label="刪除${itemName}" title="刪除" data-budget-delete="${safeId}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+      </button>
+      <details class="budget-item-menu" name="budget-item-actions">
+        <summary aria-label="${itemName}更多操作" title="更多操作">⋯</summary>
+        <div class="budget-item-menu-popover">
+          <button type="button" data-budget-toggle="${safeId}">${toggleLabel}</button>
+          <button type="button" class="danger" data-budget-delete="${safeId}">刪除</button>
+        </div>
+      </details>`}
+    </div>
+  </article>`;
 }
 
 function budgetGoalSettingsPanel(summary=budgetSummary(), plan=budgetPlan()) {
@@ -612,21 +650,39 @@ function contextualStepBanner(currentPage, onboarding = getOnboardingState(), sh
   return '';
 }
 function renderBudgetSummary(summary, hasItems = budgetItems.length > 0) {
-  const plan = summary.plan;
-  const value = amount => hasItems ? fmt(amount) : '—';
+  const needsOnly = summary.plan?.selectedTarget === 'NEEDS_ONLY';
+  const rate = Number(summary.plan?.bufferRateBps || 0) / 100;
+  const parts = [
+    { key:'need', label:'基本需要', annual:summary.needsAnnual },
+    { key:'want', label:'品質想要', annual:summary.wantsAnnual, excluded:needsOnly },
+    { key:'buffer', label:'安全緩衝', annual:summary.bufferAnnual },
+  ];
+  const included = parts.filter(part => !part.excluded && part.annual > 0);
+  const segments = included.map(part =>
+    `<span class="budget-${part.key}" style="width:${part.annual / summary.targetAnnual * 100}%"></span>`
+  ).join('');
+  const breakdown = parts.map(part => {
+    const hint = part.key === 'buffer' ? `緩衝率 ${rate}%` : `年 ${fmt(part.annual)}`;
+    return `<article class="budget-${part.key}${part.excluded ? ' is-excluded' : ''}">
+      <span class="budget-key">${part.label}</span>
+      <strong>${hasItems ? fmt(part.annual / 12) : '—'}</strong>
+      ${hasItems ? `<small>${hint}</small>` : ''}
+    </article>`;
+  }).join('');
   return `<section class="budget-summary-grid">
     <div class="budget-total">
-      <h2>退休後每月需要</h2>
+      <h2>退休後每月需要<span>${needsOnly ? '最低生活線' : '理想生活線'}</span></h2>
       <strong>${hasItems ? fmt(summary.targetMonthly) : '尚未設定'}</strong>
-      <p>${hasItems ? '依各項支出的通膨設定換算為本月幣值。' : '新增第一筆支出後，這裡會顯示換算後的每月目標。'}</p>
+      <p>${hasItems ? `每年 ${fmt(summary.targetAnnual)}，以本月幣值計算` : '新增第一筆支出後，就能看見每月目標。'}</p>
     </div>
-    <div class="budget-breakdown">
-      <article><span>基本需要</span><strong>${value(summary.needsAnnual / 12)}</strong>${hasItems ? `<small>年 ${fmt(summary.needsAnnual)}</small>` : ''}</article>
-      <article><span>品質想要</span><strong>${value(summary.wantsAnnual / 12)}</strong>${hasItems ? `<small>年 ${fmt(summary.wantsAnnual)}</small>` : ''}</article>
-      <article><span>安全緩衝</span><strong>${value(summary.bufferAnnual / 12)}</strong>${hasItems ? `<small>緩衝率 ${Number(plan?.bufferRateBps || 0) / 100}%</small>` : ''}</article>
+    <div class="budget-composition">
+      <div class="budget-allocation" aria-hidden="true">${segments}</div>
+      <div class="budget-breakdown">${breakdown}</div>
+      ${needsOnly && hasItems ? '<p class="budget-exclusion">最低生活線未計入「品質想要」，緩衝只按基本需要計算。</p>' : ''}
     </div>
   </section>`;
 }
+
 function refreshBudgetPreferences() {
   const summary = budgetSummary();
   const grid = document.querySelector('.budget-summary-grid');
@@ -641,27 +697,61 @@ function refreshBudgetPreferences() {
   if (custom && document.activeElement !== custom) custom.value = String(rate);
   const mode = document.querySelector('#budgetTargetMode');
   if (mode) mode.value = summary.plan.selectedTarget;
+  const exclusion = document.querySelector('.budget-want .budget-group-exclusion');
+  if (exclusion) exclusion.hidden = summary.plan.selectedTarget !== 'NEEDS_ONLY';
   const hint = document.querySelector('#budgetTargetHint');
   if (hint) hint.textContent = budgetTargetHint(summary);
 }
 function budgetTargetHint(summary) {
-  return `目前基本需要 ${fmt(summary.needsAnnual / 12)}；${summary.plan?.selectedTarget === 'NEEDS_ONLY' ? '不含品質想要' : '含品質想要與安全緩衝'}。`;
+  const base = summary.plan?.selectedTarget === 'NEEDS_ONLY' ? '只含基本需要' : '含基本需要與品質想要';
+  return `${base}，另加安全緩衝。每月目標 ${fmt(summary.targetMonthly)}。`;
 }
+function budgetListSection(bucket, title, items, annual, excluded = false) {
+  const rows = items.map((item, index) => budgetItemCard(item, index, items.length)).join('');
+  const active = items.filter(item => item.isActive !== false).length;
+  const count = active === items.length ? `${active} 項` : `已啟用 ${active}／${items.length} 項`;
+  return `<section class="budget-list-section budget-${bucket === 'NEED' ? 'need' : 'want'}" aria-labelledby="budget-list-${bucket}">
+    <div class="budget-list-section-heading">
+      <h3 class="budget-key" id="budget-list-${bucket}">${title}</h3>
+      <span>${count}</span>
+      ${bucket === 'WANT' && items.length ? `<span class="budget-group-exclusion" ${excluded ? '' : 'hidden'}>未計入目標</span>` : ''}
+      ${items.length ? `<b>每月 ${fmt(annual / 12)}</b>` : ''}
+    </div>
+    <div class="budget-items">${rows || `<p class="budget-filter-empty">尚未有${title}項目。</p>`}</div>
+  </section>`;
+}
+
+function budgetList(summary) {
+  const ordered = orderedBudgetItems(budgetItems);
+  const needs = ordered.filter(item => item.bucket === 'NEED');
+  const wants = ordered.filter(item => item.bucket === 'WANT');
+  const canSort = needs.length > 1 || wants.length > 1;
+  return `<section class="panel budget-list">
+    <div class="panel-title">
+      <h2>生活支出項目</h2>
+      ${canSort || budgetReorderMode ? `<button class="secondary budget-reorder-button" type="button"
+        data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode ? '完成排序' : '調整順序'}</button>` : ''}
+    </div>
+    ${budgetReorderMode ? '<p class="budget-sort-hint">用上下箭頭調整同一類別內的順序，完成後點「完成排序」。</p>' : ''}
+    ${budgetListSection('NEED', '基本需要', needs, summary.needsAnnual)}
+    ${budgetListSection('WANT', '品質想要', wants, summary.wantsAnnual, summary.plan.selectedTarget === 'NEEDS_ONLY')}
+  </section>`;
+}
+
 function livingBudgetPage() {
-  const summary=budgetSummary(), plan=summary.plan, ordered=orderedBudgetItems(budgetItems), needs=ordered.filter(item=>item.bucket==='NEED'), wants=ordered.filter(item=>item.bucket==='WANT');
-  const hasItems=budgetItems.length>0;
-  const undo=budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
-  const listSection=(bucket,title,items)=>{const active=items.filter(item=>item.isActive!==false), monthly=active.reduce((sum,item)=>sum+currentAnnualBudget(item)/12,0), rows=items.map((item,index)=>budgetItemCard(item,index,items.length)).join('') || `<p class="budget-filter-empty">尚未有${title}項目。</p>`;return `<section class="budget-list-section" aria-labelledby="budget-list-${bucket}"><div class="budget-list-section-heading"><div><h3 id="budget-list-${bucket}">${title}</h3><p>${items.length} 項${active.length ? ` · 目前每月 ${fmt(monthly)}` : ''}</p></div><span>${bucket==='NEED'?'必要生活開支':'讓退休生活更有餘裕'}</span></div><div class="budget-items">${rows}</div></section>`;};
-  const list = `<section class="panel budget-list"><div class="panel-title"><div><p class="eyebrow">明細</p><h2>生活支出項目</h2><p>${budgetReorderMode?'使用上下箭頭調整項目順序；完成後點「完成排序」。':'基本需要與品質想要會分開計算；可新增、編輯或調整項目順序。'}</p></div><div class="budget-list-actions"><button class="secondary budget-reorder-button" type="button" data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode?'完成排序':'調整順序'}</button></div></div><div class="budget-column-head" aria-hidden="true"><span>層級、分類與項目</span><span>每月需求／年預算</span><span>操作</span></div>${listSection('NEED','基本需要',needs)}${listSection('WANT','品質想要',wants)}</section>`;
+  const summary = budgetSummary();
+  const hasItems = budgetItems.length > 0;
+  const undo = budgetUndoItem ? `<section class="budget-undo" role="status">已刪除「${escapeHtml(budgetUndoItem.name)}」<button id="undoBudgetDelete">復原</button></section>` : '';
   return `<section class="budget-page ${budgetReorderMode ? 'is-reordering' : ''}">
     ${undo}
     ${budgetEditorOpen ? budgetEditor() : ''}
     ${renderBudgetSummary(summary, hasItems)}
     ${contextualStepBanner('budget')}
-    ${hasItems ? list : budgetEmptyState()}
-    ${budgetGoalSettingsPanel(summary, plan)}
+    ${hasItems ? budgetList(summary) : budgetEmptyState()}
+    ${budgetGoalSettingsPanel(summary, summary.plan)}
   </section>`;
 }
+
 function navIcon(id) {
   const paths={
     overview:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -1589,6 +1679,7 @@ async function openBudgetEditor(draft = null, id = null) {
   formDrafts.discard('budgetItemForm');
   budgetEditId = id;
   budgetDraft = draft;
+  budgetReorderMode = false;
   budgetEditorOpen = true;
   render();
   focusBudgetEditor();
@@ -1630,6 +1721,10 @@ async function moveBudgetItem(id, direction, bucket) {
   const updates=[...nextById.values()]; await budgetItemRepository.saveMany(updates);
   budgetItems=budgetItems.map(item=>nextById.get(item.id)||item);
   render();
+  const controls = [...document.querySelectorAll('[data-budget-move]')].filter(button =>
+    button.dataset.budgetId === id && !button.disabled);
+  const next = controls.find(button => button.dataset.budgetMove === direction) || controls[0];
+  next?.focus();
   toast(`已將「${current.name}」${direction==='up'?'上移':'下移'}`);
 }
 function stageTransactionsForUndo(rows) {
@@ -1667,6 +1762,21 @@ function openBudgetFromNavigation(button) {
   if (button.dataset.budgetIntent === 'add') return startBudgetItem();
 }
 function bindBudgetPage() {
+  for (const menu of document.querySelectorAll('.budget-item-menu')) {
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        menu.open = false;
+        menu.querySelector('summary').focus();
+      }
+    });
+    menu.addEventListener('focusout', event => {
+      if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+  }
+  document.querySelector('.budget-page')?.addEventListener('click', event => {
+    const openMenu = document.querySelector('.budget-item-menu[open]');
+    if (openMenu && !openMenu.contains(event.target)) openMenu.open = false;
+  });
   const inflationInput = document.querySelector('#budgetInflationRate');
   inflationInput?.addEventListener('change',uiAction(event=>setBudgetInflationRate(event.currentTarget),'無法儲存年通膨率'));
   inflationInput?.addEventListener('keydown',event=>{

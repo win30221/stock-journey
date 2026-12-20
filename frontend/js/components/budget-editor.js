@@ -8,7 +8,7 @@ function budgetCategoryOptions(selected) { return Object.entries(BUDGET_CATEGORI
 export function renderBudgetEditor({ existing, draft, asOfMonth }) {
   const item=existing || draft || { bucket:'NEED', category:'FOOD', name:'', calculationMode:'RECURRING', occurrenceAmount:'', frequency:'MONTHLY', intervalCount:'1', replacementCycleYears:'4', amountBaseMonth:asOfMonth, adjustForInflation:true, note:'' };
   const isReplacement=item.calculationMode==='REPLACEMENT';
-  return `<section class="panel budget-editor" aria-labelledby="budget-editor-title"><div class="panel-title"><div><p class="eyebrow">${existing?'編輯項目':'新增項目'}</p><h2 id="budget-editor-title">${existing ? escapeHtml(existing.name) : '新增一筆生活開銷'}</h2><p>只要回答「花多少、多久一次」，系統就會換算為退休時每月要準備的金額。</p></div><button class="secondary" type="button" id="cancelBudgetEdit">取消</button></div>
+  return `<section class="panel budget-editor" aria-labelledby="budget-editor-title"><div class="panel-title"><div><p class="eyebrow">${existing?'編輯項目':'新增項目'}</p><h2 id="budget-editor-title">${existing ? escapeHtml(existing.name) : '新增一筆生活開銷'}</h2><p>填入金額與週期，即可預覽每月及每年預算。</p></div><button class="secondary" type="button" id="cancelBudgetEdit">取消</button></div>
     <form id="budgetItemForm" novalidate><div id="budgetErrorSummary" class="budget-error-summary" role="alert" tabindex="-1" hidden><b>請修正以下欄位</b><ul></ul></div>
     <section class="budget-form-section"><div class="budget-section-heading"><span>1</span><div><h3>這筆支出是什麼？</h3><p>先選分類與名稱，方便你之後整理預算。</p></div></div>
     <div class="budget-form-grid budget-basic-grid">
@@ -32,6 +32,6 @@ export function renderBudgetEditor({ existing, draft, asOfMonth }) {
     <label class="budget-inflation-toggle"><input id="budgetAdjustForInflation" name="adjustForInflation" type="checkbox" value="true" ${item.adjustForInflation!==false?'checked':''} /><span>隨通膨調整<small>使用共用年通膨率；取消勾選則維持固定金額。</small></span></label></section>
     <section class="budget-form-section budget-optional"><div class="budget-section-heading"><span>3</span><div><h3>需要補充嗎？<em>選填</em></h3><p>想記錄品牌、用途或其他說明時再填。</p></div></div>
     <label class="budget-note">備註<input name="note" maxlength="120" value="${escapeHtml(item.note)}" placeholder="例如：包含保固與配件" /></label></section><div id="replacementSuggestion" class="replacement-suggestion" hidden><b>看起來像耐用品。</b><span>手機、電腦與家電通常不是每年購買，可以改成汰換準備。</span><button type="button" class="text-button" id="useReplacementMode">改用多年汰換</button></div>
-    <div class="budget-preview" aria-live="polite"><div><span>換算後會加進退休目標</span><strong id="budgetPreview">每年 0 元 · 每月 0 元</strong></div><small id="budgetPreviewHint">依金額基準月、通膨設定及週期換算為本月幣值。</small></div>
+    <div class="budget-preview" aria-live="polite"><div><span>這筆支出的平均預算</span><strong id="budgetPreview">每年 0 元 · 每月 0 元</strong></div><small id="budgetPreviewHint">依金額基準月、通膨設定及週期換算為本月幣值。</small></div>
     <div class="budget-editor-actions"><button class="primary" type="submit">${existing?'儲存修改':'新增項目'}</button></div></form></section>`;
 }

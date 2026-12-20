@@ -48,6 +48,24 @@ test('budget UI defaults to opt-in, preserves fixed expenses and saves boolean v
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING',adjustForInflation:'true'}}).adjustForInflation`),true);
   assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0],currentYearMonth())`),'2025-09');
 });
+test('the budget bar stays empty if no active cost contributes to the chosen target', t => {
+  const {run} = createAppFixture(t);
+  const summary = () => run('renderBudgetSummary(budgetSummary())');
+  assert.match(summary(), /尚未設定/);
+  run(`budgetPlans=[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:1000}];
+    budgetItems=[
+      {name:'房租',bucket:'NEED',frequency:'MONTHLY',occurrenceAmount:12000,isActive:false},
+      {name:'旅行',bucket:'WANT',frequency:'ANNUAL',occurrenceAmount:60000,adjustForInflation:false}
+    ]`);
+  assert.equal(run('currentMonthlyTarget()'), 0);
+  assert.match(summary(), /5,000 元/);
+  assert.doesNotMatch(summary(), /style="width:|NaN|Infinity/);
+  run("budgetPlans=[{...budgetPlans[0],selectedTarget:'NEEDS_AND_WANTS'}]");
+  assert.equal(run('currentMonthlyTarget()'), 5500);
+  assert.match(summary(), /5,500 元/);
+  assert.doesNotMatch(summary(), /is-excluded|未計入/);
+});
+
 test('budget rate is shared and can be saved without a birth date', async t => {
   const {run}=createAppFixture(t);
   const markup=run('livingBudgetPage()');
