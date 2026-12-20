@@ -66,6 +66,7 @@ async function assertThinFrame(locator) {
 
 function navigate(page, route) { return page.locator(`aside button[data-page="${route}"]`).click(); }
 async function exportBackup(page) {
+  await page.locator('#tab-data').click();
   const pending = page.waitForEvent('download');
   await page.locator('#backup').click();
   const download = await pending;
@@ -543,7 +544,8 @@ test('dividend calendar shows split payment status, year totals and per-event de
   await year.selectOption('2027');
   assert.deepEqual(await amounts.allTextContents(), ['1,200 元','0 元','1,200 元','100 元']);
   await page.locator('.dividend-actions [data-page="settings"]').click();
-  await page.locator('#basis').selectOption('EX_DIVIDEND_DATE');
+  await page.locator('.basis-choice label').filter({hasText:'依除息日'}).click();
+  assert.equal(await page.locator('#basisMonth').innerText(), '6 月');
   await page.setViewportSize({width:1360,height:900});
   await navigate(page, 'dividends');
   assert.equal(await year.inputValue(), '2026');
@@ -660,6 +662,7 @@ test('opening the local HTML restores and re-exports an older budget and confirm
     budgetPlans:[{id:'plan', selectedTarget:'NEEDS_ONLY', bufferRateBps:500}],
     budgetItems:[{id:'living', bucket:'NEED', name:'固定租金', calculationMode:'RECURRING', frequency:'MONTHLY',
       occurrenceAmount:18000, amountBaseMonth:'2026-01', adjustForInflation:false}] };
+  await page.locator('#tab-data').click();
   await page.locator('#restore').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
   await page.locator('[data-confirm-accept]').click();
   await page.waitForFunction(() => Boolean(localStorage.getItem('srd-file-fallback:active')));
@@ -692,6 +695,7 @@ test('cloud mode keeps a device cache clear and invalid projection input out of 
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.setViewportSize({width:1360, height:900});
   await navigate(page, 'settings');
+  await page.locator('#tab-data').click();
   await page.locator('#clearMarket').click();
   await page.locator('[data-confirm-accept]').click();
   await page.getByText(/市場快取已清除/).first().waitFor();
@@ -729,6 +733,7 @@ test('a late CSV cannot restore cleared trades and two tabs cannot commit the sa
   await second.goto(url);
   const reader = await page.context().newPage();
   await reader.goto(origin+'/dist-local/#settings');
+  await reader.locator('#tab-data').click();
   await reader.locator('#backup').waitFor();
   await Promise.all([selectFile(page), selectFile(second)]);
   await Promise.any([page, second].map(tab => tab.getByText(/這份 CSV 已匯入過/).first().waitFor()));
@@ -742,6 +747,7 @@ test('a late CSV cannot restore cleared trades and two tabs cannot commit the sa
   await selectFile(page);
   await page.waitForFunction(() => typeof window.finishReading === 'function');
   await navigate(page, 'settings');
+  await page.locator('#tab-data').click();
   await page.locator('#clearAll').click();
   await page.locator('[data-confirm-accept]').click();
   await page.getByText(/資料已清除|全部資料已清除|已清除所有資料/).first().waitFor();
@@ -829,6 +835,7 @@ test('a failed account backup can be downloaded on retry and clearing requires a
     return route.fulfill({json:{revision:1+writes,data:snapshot}});
   });
   await page.goto(origin+'/dist/#settings');
+  await page.locator('#tab-data').click();
   const backup = page.locator('#backup');
   await backup.waitFor();
   failRead = true;
@@ -1217,4 +1224,94 @@ test('the overview route ends at the flag and the light reaches it only at the g
     assert.ok(distances[0] < 0.1, 'the whole trail ends at the flag');
     assert.equal(distances[1] < 0.1, coverage >= 100, 'completed path reaches the flag only at the goal');
   }
+});
+
+test('comparison edits are reversible and keep chart, dates and missing prices in sync on mobile', async t => {
+  const page = await newPage(t);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  await page.route('https://api.finmindtrade.com/**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('dataset') !== 'TaiwanStockPrice') return route.fallback();
+    const stock = params.get('data_id');
+    const data = [
+      {date:'2026-12-15',close:100}, {date:'2026-12-16',close:103},
+      {date:'2026-12-17',close:106}, {date:'2026-12-18',close:stock === '0050' ? 110 : 95},
+    ].filter(row => stock !== '0056' || row.date !== '2026-12-16');
+    return route.fulfill({ json:{status:200,data} });
+  });
+  await page.goto(origin+'/dist-local/#stock-comparison');
+  const query = page.locator('#comparisonQuery');
+  for (const symbol of ['0050','0056','0057']) {
+    await query.fill(symbol);
+    await page.locator('#comparisonAdd').click();
+  }
+  const submit = page.locator('#comparisonForm .primary');
+  await submit.click();
+  const chart = page.locator('#comparisonChart');
+  await chart.waitFor();
+  const first = page.locator('[data-toggle-series="0050"]');
+  assert.equal(await first.locator('strong').innerText(), '+10.00%');
+  const gaps = page.locator('[data-toggle-series="0056"]');
+  assert.match(await gaps.innerText(), /1 日缺資料/);
+  assert.equal((await gaps.locator('path').getAttribute('d')).split('M').length, 3);
+  await first.click();
+  assert.equal(await chart.locator('circle').count(), 2);
+  await chart.press('Home');
+  assert.match(await page.locator('#comparisonFocus').innerText(), /2026-12-15/);
+  await page.locator('#editComparison').click();
+  await page.locator('[data-remove-comparison="0050"]').click();
+  await page.setViewportSize({width:320, height:720});
+  await page.keyboard.press('Escape');
+  assert.equal(await first.getAttribute('aria-pressed'), 'false');
+  await page.locator('#editComparison').click();
+  await page.locator('[data-remove-comparison="0057"]').click();
+  await submit.click();
+  await chart.waitFor();
+  assert.equal(await page.locator('[data-toggle-series]').count(), 2);
+  await page.locator('#editDates').click();
+  await page.locator('#comparisonEnd').fill('2026-12-17');
+  await submit.click();
+  assert.equal(await first.locator('strong').innerText(), '+6.00%');
+  await page.locator('[data-comparison-range="30"]').click();
+  assert.equal(await first.locator('strong').innerText(), '+10.00%');
+  await page.locator('#comparisonStock').click();
+  await chart.waitFor();
+  await page.locator('#comparisonReinvest').click();
+  await chart.waitFor();
+  assert.match(await page.locator('.comparison-heading').innerText(), /含息總報酬/);
+  await page.locator('.comparison-data summary').click();
+  assert.equal(await page.locator('.comparison-data tbody tr').count(), 4);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('settings tabs preserve pending input, theme previews and saved chart controls', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#settings');
+  await page.setViewportSize({width:390,height:844});
+  for (const colorScheme of ['dark','light']) {
+    await page.emulateMedia({colorScheme});
+    await page.waitForSelector(`html[data-theme="${colorScheme}"]`);
+    assert.equal(await page.locator('.preview-light .trail-day:visible').count(), 2);
+    assert.equal(await page.locator('.preview-dark .trail-night:visible').count(), 2);
+  }
+  await page.locator('#tab-general').press('ArrowRight');
+  await page.locator('#trendTooltipEventLimit').fill('8');
+  const toggle = page.locator('label:has(#showTotalReturn)');
+  await toggle.click();
+  assert.equal(await page.locator('.setting-number-field:has(#gainMilestoneInterval) button:disabled').count(), 2);
+  await toggle.click();
+  await page.locator('.setting-number-field:has(#gainMilestoneInterval) button').last().click();
+  assert.equal(await page.locator('#gainMilestoneInterval').inputValue(), '101');
+  await page.locator('label:has(#showNewStockMarker)').click();
+  await page.locator('#tab-general').click();
+  await page.locator('.basis-choice label').last().click();
+  const saved = (await exportBackup(page)).settings;
+  assert.equal(saved.trendTooltipEventLimit,8);
+  assert.equal(saved.gainMilestoneInterval,1010000);
+  assert.equal(saved.showNewStockMarker,false);
+  assert.equal(saved.dividendDateBasis,'EX_DIVIDEND_DATE');
+  await page.reload();
+  await page.locator('#editChartPreferences').click();
+  assert.equal(await page.locator('#trendTooltipEventLimit').inputValue(), '8');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });

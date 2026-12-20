@@ -6,11 +6,11 @@ export const ACQUISITIONS = {
   DIVIDEND_REINVESTMENT: '股息再投入', STOCK_DIVIDEND: '配股',
 };
 export const TREND_EVENT_MARKER_SETTINGS = [
-  { id: 'showNewStockMarker', label: '顯示新買股票點' },
-  { id: 'showManualBuyMarker', label: '顯示自行買進點', type: 'MANUAL_BUY' },
-  { id: 'showRecurringInvestmentMarker', label: '顯示定期定額點', type: 'RECURRING_INVESTMENT' },
-  { id: 'showDividendReinvestmentMarker', label: '顯示股息再投入點', type: 'DIVIDEND_REINVESTMENT' },
-  { id: 'showStockDividendMarker', label: '顯示配股點', type: 'STOCK_DIVIDEND' },
+  { id: 'showNewStockMarker', label: '新買股票' },
+  { id: 'showManualBuyMarker', label: '自行買進', type: 'MANUAL_BUY' },
+  { id: 'showRecurringInvestmentMarker', label: '定期定額', type: 'RECURRING_INVESTMENT' },
+  { id: 'showDividendReinvestmentMarker', label: '股息再投入', type: 'DIVIDEND_REINVESTMENT' },
+  { id: 'showStockDividendMarker', label: '配股', type: 'STOCK_DIVIDEND' },
 ];
 export const TAIPEI_TIME_ZONE = 'Asia/Taipei';
 export const MARKET_DATA_READY_MINUTES = 17 * 60 + 30;

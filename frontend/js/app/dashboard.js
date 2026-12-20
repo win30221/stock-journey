@@ -206,6 +206,7 @@ function renderPageAtTop() {
   document.querySelector('#main-content')?.focus({ preventScroll:true });
 }
 function resetPageEditors() {
+  settingsTab = 'general';
   onboardingCompletionNoticeVisible=false;
   transactionEditId=null;
   transactionModalOpen=false;
@@ -763,13 +764,96 @@ function navIcon(id) {
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[id]||''}</svg>`;
 }
+let settingsTab = 'general';
+
 function settingsPage() {
-  return `<section class="settings-page">${accountSettingsPanel()}
-    <section class="panel appearance"><div class="panel-title"><div><h2>外觀設定</h2><p>這個瀏覽器的首頁、試算和儀表板會共用此設定。</p></div></div>
-      <sj-theme variant="choices"></sj-theme>
-    </section>
-    <section class="panel setting"><div class="panel-title"><div><p class="eyebrow">股息現金流</p><h2>股息歸屬方式</h2><p>選擇現金流報表採用的月份計算口徑。</p></div></div><label>股息歸屬依據<select id="basis" data-setting-control><option value="PAYMENT_DATE" ${settings.dividendDateBasis==='PAYMENT_DATE'?'selected':''}>依發放日（建議）</option><option value="EX_DIVIDEND_DATE" ${settings.dividendDateBasis==='EX_DIVIDEND_DATE'?'selected':''}>依除息日</option></select><small>會影響股息現金流的月份歸屬。</small></label></section>${chartSettingsPanel()}<section class="two-col settings-two-col"><section class="panel setting"><div class="panel-title"><div><p class="eyebrow">資料備份與維護</p><h2>備份與還原</h2><p>備份包含交易、退休生活預算、試算條件與所有設定。</p></div></div><div class="setting-actions"><button class="secondary" id="backup">匯出 JSON 備份</button><label class="file-label">匯入 JSON 備份<input id="restore" type="file" accept="application/json,.json" aria-label="匯入 JSON 備份" /></label></div></section><section class="panel setting"><div class="panel-title"><div><p class="eyebrow">市場資料</p><h2>快取維護</h2><p>清除後不影響交易與退休生活預算，可隨時重新同步。</p></div></div><button class="danger subtle setting-action" id="clearMarket">清除市場快取</button></section></section><section class="panel setting-danger-zone settings-danger-card"><div><div><p class="eyebrow">危險區</p><h2>清除全部個人資料</h2><p>${cloudUser ? '這會永久刪除目前登入帳號的交易、退休生活預算及試算設定，並清除這台裝置的市場快取。' : '這會永久刪除目前瀏覽器內的交易、退休生活預算、試算設定與市場快取。'}</p></div><button class="danger setting-action" id="clearAll">清除全部個人資料</button></div></section></section>`;
+  const tabs = { general:'一般偏好', chart:'資產走勢', data:cloudUser ? '帳號與資料' : '資料管理' };
+  const panel = (key, content) => `<div class="settings-panel" id="settings-${key}" role="tabpanel"
+    aria-labelledby="tab-${key}" ${key === settingsTab ? '' : 'hidden'}>${content}</div>`;
+  const payment = settings.dividendDateBasis === 'PAYMENT_DATE';
+  return `<section class="settings-page">
+    <div role="tablist" aria-label="設定分類" class="settings-tabs">
+      ${Object.entries(tabs).map(([key, title]) => `<button role="tab" id="tab-${key}" data-tab="${key}" aria-controls="settings-${key}"
+        aria-selected="${key === settingsTab}" tabindex="${key === settingsTab ? 0 : -1}">${title}</button>`).join('')}
+    </div>
+    ${panel('general', `
+      <section class="panel appearance">
+        <div class="panel-title"><div><h2>外觀主題</h2><p>首頁、退休試算與儀表板共用這個瀏覽器的主題。</p></div></div>
+        <sj-theme variant="choices"></sj-theme>
+      </section>
+      <section class="panel">
+        <div class="preference-row">
+          <div><h2 id="basisTitle">股息歸屬方式</h2><p>決定股息現金流要列在哪個月份。</p></div>
+          <div class="basis-choice" role="radiogroup" aria-labelledby="basisTitle">
+            <label><input name="basis" type="radio" data-setting-control value="PAYMENT_DATE" ${payment?'checked':''}>依發放日</label>
+            <label><input name="basis" type="radio" data-setting-control value="EX_DIVIDEND_DATE" ${payment?'':'checked'}>依除息日</label>
+          </div>
+        </div>
+        <p class="basis-example" aria-live="polite">例如 6 月除息、7 月發放，股息會列入 <b id="basisMonth">${payment?7:6} 月</b>。</p>
+      </section>
+      <section class="panel preference-row">
+        <div><h2>資產走勢</h2><p>調整里程碑、交易事件點和提示內容。</p></div>
+        <button type="button" id="editChartPreferences">編輯圖表設定 →</button>
+      </section>`)}
+    ${panel('chart', chartSettingsPanel())}
+    ${panel('data', `${accountSettingsPanel()}
+      <section class="panel">
+        <div class="preference-row">
+          <div><h2>備份與還原</h2><p>包含交易、退休生活預算、試算條件與所有設定。</p></div>
+          <div class="setting-actions"><button class="secondary" id="backup">匯出 JSON 備份</button>
+            <label class="file-label secondary">匯入 JSON 備份<input id="restore" type="file" accept="application/json,.json" aria-label="匯入 JSON 備份" /></label>
+          </div>
+        </div>
+        <div class="preference-row">
+          <div><h2>市場快取</h2><p>清除後可重新同步，不影響交易與退休生活預算。</p></div>
+          <button class="secondary" id="clearMarket">清除市場快取</button>
+        </div>
+      </section>
+      <section class="panel preference-row settings-danger-card">
+        <div><h2>清除全部個人資料</h2><p>永久刪除${cloudUser ? '目前登入帳號' : '目前瀏覽器'}的交易、退休生活預算與試算設定，並清除這台裝置的市場快取。</p></div>
+        <button class="danger" id="clearAll">清除全部個人資料</button>
+      </section>`)}
+    <p id="settingsSaveStatus" class="settings-save-status" role="status"></p>
+  </section>`;
 }
+
+function bindSettingsTabs() {
+  const tabs = [...document.querySelectorAll('.settings-tabs [role="tab"]')];
+  function selectTab(next) {
+    settingsTab = next.dataset.tab;
+    for (const tab of tabs) {
+      const active = tab === next;
+      tab.tabIndex = active ? 0 : -1;
+      tab.setAttribute('aria-selected', String(active));
+      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+    }
+    next.focus();
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      const keys = { ArrowLeft:index - 1, ArrowRight:index + 1, Home:0, End:tabs.length - 1 };
+      if (!Object.hasOwn(keys, event.key)) return;
+      event.preventDefault();
+      selectTab(tabs[(keys[event.key] + tabs.length) % tabs.length]);
+    });
+  });
+  document.querySelector('#editChartPreferences')?.addEventListener('click', () => {
+    selectTab(document.querySelector('#tab-chart'));
+    document.querySelector('.settings-tabs').scrollIntoView({ block:'start' });
+  });
+
+  // Every inline SVG needs its own gradients, masks and IDs.
+  const landscape = coverageLandscape(100, { decorative:true });
+  for (const input of document.querySelectorAll('.appearance input[name="appearance"]')) {
+    const scene = tone => landscape.replaceAll('sj-', `sj-${input.value}-${tone}-`)
+      .replace('class="journey-landscape"', `class="journey-landscape preview-${tone}"`)
+      .replace('<svg ', '<svg preserveAspectRatio="xMidYMin slice" ');
+    const art = input.value === 'system' ? scene('light') + scene('dark') : scene(input.value);
+    input.parentElement.insertAdjacentHTML('afterbegin', `<div class="theme-scene" aria-hidden="true">${art}</div>`);
+  }
+}
+
 function facebookCommunityCard(placement) {
   return `<section class="facebook-community facebook-community--${placement}" aria-label="Facebook 社群">
     <a class="facebook-community-link" href="https://www.facebook.com/profile.php?id=61593829663446" target="_blank" rel="noopener noreferrer" aria-label="FB 粉絲頁（另開分頁）">
@@ -801,7 +885,7 @@ function dashboardSidebar() {
       ${facebookCommunityCard('sidebar')}
       <div class="privacy">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
-        <b>${personalStorageLabel()}</b><a href="#settings" data-page="settings">備份與設定 <span aria-hidden="true">→</span></a>
+        <b>${personalStorageLabel()}</b><a href="#settings" data-page="settings" data-open-data>備份與設定 <span aria-hidden="true">→</span></a>
       </div>
     </div>
     <button class="mobile-nav-backdrop" type="button" aria-label="關閉菜單" aria-hidden="true" tabindex="-1"></button>
@@ -847,12 +931,17 @@ function accountControls() {
   const name = String(cloudUser.name || '我的帳號');
   const shortName = name.trim().split(/\s+/)[0] || '帳號';
   const initial = Array.from(name.trim())[0] || '我';
-  return `<div class="account-controls"><span id="accountSaveStatus" class="account-save-state" data-state="${accountSaveState.state}" role="status" aria-live="polite">${accountSaveLabel()}</span><div class="account-disclosure" id="accountDisclosure"><button type="button" class="account-toggle" id="accountToggle" aria-expanded="false" aria-controls="accountPanel" aria-label="帳號選單，${escapeHtml(name)}"><span class="account-avatar" aria-hidden="true">${escapeHtml(initial)}</span><span class="account-short-name">${escapeHtml(shortName)}</span><svg class="account-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><section class="account-popover" id="accountPanel" aria-label="我的帳號" hidden><div class="account-identity"><b>${escapeHtml(name)}</b><span>${escapeHtml(cloudUser.email)}</span><small>使用 Google 帳號登入</small></div><div class="account-links"><a href="#settings" data-page="settings">設定與備份</a><button type="button" id="accountLogout">登出</button></div></section></div></div>`;
+  return `<div class="account-controls"><span id="accountSaveStatus" class="account-save-state" data-state="${accountSaveState.state}" role="status" aria-live="polite">${accountSaveLabel()}</span><div class="account-disclosure" id="accountDisclosure"><button type="button" class="account-toggle" id="accountToggle" aria-expanded="false" aria-controls="accountPanel" aria-label="帳號選單，${escapeHtml(name)}"><span class="account-avatar" aria-hidden="true">${escapeHtml(initial)}</span><span class="account-short-name">${escapeHtml(shortName)}</span><svg class="account-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button><section class="account-popover" id="accountPanel" aria-label="我的帳號" hidden><div class="account-identity"><b>${escapeHtml(name)}</b><span>${escapeHtml(cloudUser.email)}</span><small>使用 Google 帳號登入</small></div><div class="account-links"><a href="#settings" data-page="settings" data-open-data>設定與備份</a><button type="button" id="accountLogout">登出</button></div></section></div></div>`;
 }
 
 function accountSettingsPanel() {
   if (!cloudUser) return '';
-  return `<section class="panel setting account-settings"><div class="panel-title"><div><p class="eyebrow">我的帳號</p><h2>${escapeHtml(cloudUser.name)}</h2><p>${escapeHtml(cloudUser.email)}</p></div></div><p>使用 Google 帳號登入。已儲存的交易與退休規劃保存在此帳號；其他裝置重新載入後可取得更新。</p></section>`;
+  const name = String(cloudUser.name || '我的帳號');
+  return `<section class="panel account-settings">
+    <span class="account-avatar" aria-hidden="true">${escapeHtml(Array.from(name)[0])}</span>
+    <div><h2>${escapeHtml(name)}</h2><p>${escapeHtml(cloudUser.email)}</p>
+    <p>使用 Google 帳號登入。已儲存的交易與退休規劃保存在此帳號，其他裝置重新載入後可取得更新。</p></div>
+  </section>`;
 }
 
 function accountFormSignature(form) {
@@ -1915,12 +2004,44 @@ function marketDataPage() {
   const summary = marketSyncSummary();
   return `<div class="market-page">${marketSyncPanel(summary)}${marketBrowser.render(summary)}</div>`;
 }
-function settingSwitch(id, title, description, checked, extraClass = '') { return `<label class="setting-switch ${extraClass}"><input type="checkbox" id="${id}" data-setting-control ${checked?'checked':''} /><span class="setting-switch-copy"><b>${title}</b><small>${description}</small></span><span class="setting-switch-track" aria-hidden="true"></span></label>`; }
-function trendEventMarkerSettingInputs() { return TREND_EVENT_MARKER_SETTINGS.map(({id,label})=>settingSwitch(id,label,'在走勢圖上標記這類交易。',settings[id] ?? true)).join(''); }
+function settingSwitch(id, title, description, checked) {
+  return `<label class="setting-switch">
+    <input type="checkbox" id="${id}" data-setting-control ${checked ? 'checked' : ''} />
+    <span class="setting-switch-copy"><b>${title}</b>${description ? `<small>${description}</small>` : ''}</span>
+    <span class="setting-switch-track" aria-hidden="true"></span>
+  </label>`;
+}
+
 function chartSettingsPanel() {
   const showReturn = settings.showTotalReturn ?? true;
-  return `<section class="panel setting chart-settings"><div class="chart-settings-heading"><div><p class="eyebrow">圖表設定</p><h2>資產走勢顯示內容</h2><p>選擇要在走勢圖上標出的資訊。調整後會立即套用並自動儲存。</p></div></div><div class="chart-setting-section"><div class="chart-setting-section-title"><b>里程碑</b><span>呈現資產累積與投資成果的重要節點。</span></div><div class="setting-switch-grid">${settingSwitch('showTotalAsset','資產里程碑','標記持股市值跨越新門檻的時間點。',settings.showTotalAsset ?? true)}${settingSwitch('showTotalReturn','累積成果里程碑','標記累積投資成果跨越新門檻的時間點。',showReturn)}</div><label class="setting-number-field ${showReturn?'':'is-disabled'}">累積成果的標記間隔<input id="gainMilestoneInterval" data-setting-control type="number" min="1" max="10000" step="1" inputmode="numeric" value="${gainMilestoneInterval()/10000}" ${showReturn?'':'disabled'} aria-describedby="gainMilestoneIntervalHint" /><small id="gainMilestoneIntervalHint">單位為萬；可設定 1～10000，代表每累積 1 萬～10000 萬顯示一次。</small></label></div><div class="chart-setting-section"><div class="chart-setting-section-title"><b>交易事件點</b><span>只顯示你想在圖上回顧的交易類型。</span></div><div class="setting-switch-grid event-switch-grid">${trendEventMarkerSettingInputs()}</div></div><div class="chart-setting-section tooltip-setting-section"><div class="chart-setting-section-title"><b>提示內容</b><span>滑過走勢圖資料點時，預先展開的交易筆數。</span></div><label class="setting-number-field">直接顯示的交易筆數<input id="trendTooltipEventLimit" data-setting-control type="number" min="1" max="20" step="1" inputmode="numeric" value="${trendTooltipEventLimit()}" aria-describedby="trendTooltipEventLimitHint" /><small id="trendTooltipEventLimitHint">可設定 1～20 筆；其餘交易可點選查看完整明細。</small></label></div><p id="settingsSaveStatus" class="settings-save-status" role="status">所有變更會自動儲存</p></section>`;
+  return `<div class="chart-settings" role="group" aria-label="資產走勢顯示內容">
+    <div class="chart-preferences">
+      <section class="panel">
+        <h2>里程碑</h2>
+        ${settingSwitch('showTotalAsset','資產里程碑','持股市值跨越新門檻時加上標記。',settings.showTotalAsset ?? true)}
+        ${settingSwitch('showTotalReturn','累積成果里程碑','累積投資成果達到指定金額時加上標記。',showReturn)}
+        <label class="setting-number-field ${showReturn?'':'is-disabled'}">累積成果的標記間隔（萬元）
+          <input id="gainMilestoneInterval" data-setting-control type="number" min="1" max="10000" step="1" inputmode="numeric"
+            value="${gainMilestoneInterval()/10000}" ${showReturn?'':'disabled'} aria-describedby="gainMilestoneIntervalHint" />
+          <small id="gainMilestoneIntervalHint">可設定 1～10000 萬元。</small>
+        </label>
+      </section>
+      <section class="panel">
+        <h2>提示內容</h2>
+        <label class="setting-number-field">直接顯示的交易筆數
+          <input id="trendTooltipEventLimit" data-setting-control type="number" min="1" max="20" step="1" inputmode="numeric"
+            value="${trendTooltipEventLimit()}" aria-describedby="trendTooltipEventLimitHint" />
+          <small id="trendTooltipEventLimitHint">滑過資料點時先顯示 1～20 筆，其餘可點選查看。</small>
+        </label>
+      </section>
+    </div>
+    <section class="panel">
+      <h2>交易事件點</h2><p>選擇要在資產走勢上標記的交易類別。</p>
+      ${TREND_EVENT_MARKER_SETTINGS.map(({id,label}) => settingSwitch(id,label,'',settings[id] ?? true)).join('')}
+    </section>
+  </div>`;
 }
+
 function budgetItemFromForm(form) {
   const data=new FormData(form), mode=String(data.get('calculationMode')), amount=mode==='REPLACEMENT' ? form.querySelector('#budgetReplacementAmount')?.value : data.get('occurrenceAmount');
   const baseMonth=mode==='REPLACEMENT' ? form.querySelector('#budgetReplacementBaseMonth')?.value : data.get('amountBaseMonth');
@@ -2334,6 +2455,7 @@ function bind() {
     button.addEventListener('click', () => openHoldingTrend(button));
   });
   if (page === 'stock-comparison') comparisonPage.bind();
+  if (page === 'settings') bindSettingsTabs();
   document.querySelectorAll('select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"])').forEach(control => {
     control.classList.add('form-field');
     // Native inputs can match :focus-visible after a pointer click as well.
@@ -2348,7 +2470,10 @@ function bind() {
   });
   bindMobileNavigation();
   bindOverviewBirthMonth();
-  document.querySelectorAll('[data-page]').forEach(element => element.onclick = () => navigateToPage(element.dataset.page));
+  document.querySelectorAll('[data-page]').forEach(element => element.onclick = () => {
+    navigateToPage(element.dataset.page);
+    if (element.dataset.openData != null) document.querySelector('#tab-data')?.click();
+  });
   document.querySelector('.brand')?.addEventListener('click', event => { event.preventDefault(); navigateToPage('overview'); });
   document.querySelectorAll('[data-onboarding-action]').forEach(button => button.addEventListener('click', () => {
     if (button.dataset.onboardingAction === 'budget') {
@@ -2430,7 +2555,7 @@ function bind() {
     const intervalInput=document.querySelector('#gainMilestoneInterval');
     if(!tooltipInput || tooltipInput.value==='' || !intervalInput || intervalInput.value==='')return null;
     return {
-      dividendDateBasis:document.querySelector('#basis')?.value || settings.dividendDateBasis,
+      dividendDateBasis:document.querySelector('[name="basis"]:checked')?.value || settings.dividendDateBasis,
       trendTooltipEventLimit:normaliseTrendTooltipEventLimit(tooltipInput.value),
       showTotalAsset:document.querySelector('#showTotalAsset').checked,
       showTotalReturn:document.querySelector('#showTotalReturn').checked,
@@ -2449,10 +2574,20 @@ function bind() {
   };
   document.querySelectorAll('[data-setting-control]').forEach(control=>{
     control.addEventListener('change',()=>{
+      if (control.type === 'number') {
+        if (control.value === '') control.value = control.defaultValue;
+        control.value = control.id === 'gainMilestoneInterval'
+          ? normaliseGainMilestoneInterval(Number(control.value) * 10000) / 10000
+          : normaliseTrendTooltipEventLimit(control.value);
+        control.defaultValue = control.value;
+      }
+      if (control.name === 'basis') {
+        document.querySelector('#basisMonth').textContent = control.value === 'PAYMENT_DATE' ? '7 月' : '6 月';
+      }
       scheduleSettingsSave(true);
       if(control.id==='showTotalReturn'){
         const interval=document.querySelector('#gainMilestoneInterval');
-        interval.disabled=!control.checked;
+        setNumberDisabled(interval, !control.checked);
         interval.closest('label')?.classList.toggle('is-disabled',!control.checked);
       }
     });

@@ -126,7 +126,7 @@ sj-theme {
   color: var(--muted);
 }
 sj-theme:not(:defined) { display: none; }
-sj-theme svg {
+sj-theme :where(label, button) > svg {
   width: 20px;
   height: 20px;
   fill: none;
@@ -202,17 +202,16 @@ sj-theme[variant="menu"] button { flex: 1; flex-direction: column; gap: 5px; min
 sj-theme[variant="choices"] {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 15px;
 }
 sj-theme[variant="choices"] label {
   position: relative;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 8px;
-  min-height: 58px;
-  padding: 10px 4px;
-  border: 1px solid var(--control-line);
+  gap: 10px 8px;
+  padding: 6px 6px 11px;
+  border: 1px solid var(--line);
   border-radius: var(--control-radius);
   cursor: pointer;
 }
@@ -221,29 +220,34 @@ sj-theme[variant="choices"] label:hover { background: var(--blue-wash); }
 sj-theme[variant="choices"] label:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
 sj-theme[variant="choices"] label:has(:checked) {
   color: var(--blue-strong);
-  background: var(--blue-soft);
+  background: var(--blue-wash);
   border-color: var(--blue);
-  box-shadow: inset 0 0 0 1px var(--blue);
 }
-sj-theme[variant="choices"] label:has(:checked)::after {
+sj-theme[variant="choices"] label::after {
   content: "";
-  position: absolute;
-  top: 8px;
-  right: 9px;
-  width: 4px;
-  height: 8px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid var(--control-line);
+  margin-right: 8px;
+}
+sj-theme[variant="choices"] label:has(:checked)::after { border: 5px solid var(--blue); }
+sj-theme[variant="choices"] label > svg { margin-left: 8px; }
+.theme-scene { position: relative; grid-column: 1 / -1; width: 100%; aspect-ratio: 2.3; border-radius: 7px; overflow: hidden; }
+.theme-scene .journey-landscape { inset: 0; container-type: normal; mask: none; z-index: 0; }
+.theme-scene .journey-landscape svg { height: 100%; }
+.theme-scene .preview-light + .preview-dark { clip-path: polygon(55% 0,100% 0,100% 100%,45% 100%); }
+@media (max-width: 720px) {
+  sj-theme[variant="choices"] { gap: 6px; font-size: .75rem; }
+  sj-theme[variant="choices"] label { grid-template-columns: 1fr; padding: 4px 4px 8px; gap: 7px; text-align: center; }
+  sj-theme[variant="choices"] label > svg, sj-theme[variant="choices"] label::after { display: none; }
+  sj-theme[variant="choices"] label:has(:checked) { background: var(--blue-soft); font-weight: bold; }
+  .theme-scene { aspect-ratio: 2; }
 }
 @media (max-width: 800px) {
   sj-theme[variant="menu"] { display: flex; gap: 3px; margin-top: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 }
-@media (max-width: 520px) {
-  sj-theme[variant="choices"] { gap: 6px; font-size: .8125rem; }
-  sj-theme[variant="choices"] label { flex-direction: column; gap: 5px; }
-}
-
 /* Shared mountain scene for the public pages and the dashboard. */
 .journey-landscape {
   --trail-sky: #b8deff;
@@ -285,7 +289,7 @@ sj-theme[variant="choices"] label:has(:checked)::after {
 @container (aspect-ratio < 6/5) {
   .trail-sky-details { transform: translateY(-45%); }
 }
-:root[data-theme="dark"] .journey-landscape {
+:root[data-theme="dark"] .journey-landscape:not(.preview-light), .journey-landscape.preview-dark {
   --trail-sky: #101e3a;
   --trail-horizon: #5475a2;
   --trail-cloud: #354d73;
@@ -309,8 +313,8 @@ sj-theme[variant="choices"] label:has(:checked)::after {
   --trail-path: #547390;
   --trail-gold: #dfae65;
 }
-:root[data-theme="dark"] .trail-flag { opacity: .8; }
-:root[data-theme="dark"] .trail-glow { opacity: .65; }
+:is(:root[data-theme="dark"] .journey-landscape:not(.preview-light), .preview-dark) .trail-flag { opacity: .8; }
+:is(:root[data-theme="dark"] .journey-landscape:not(.preview-light), .preview-dark) .trail-glow { opacity: .65; }
 .trail-position circle { transform: scale(var(--marker-scale, 1)); }
-.trail-night, :root[data-theme="dark"] .trail-day { display: none; }
-:root[data-theme="dark"] .trail-night { display: inline; }
+.trail-night, :is(:root[data-theme="dark"] .journey-landscape:not(.preview-light), .preview-dark) .trail-day { display: none; }
+:is(:root[data-theme="dark"] .journey-landscape:not(.preview-light), .preview-dark) .trail-night { display: inline; }
