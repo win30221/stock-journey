@@ -47,6 +47,7 @@ const overviewTrend = createAssetTrendChart({
 });
 let holdingTrend = null, holdingTrendTrigger = null, refreshHoldingTrend = null;
 let holdingsAscending = false;
+let dividendFilters = {};
 let budgetAnnualView = false, budgetListFilter = '';
 const collapsedBudgetGroups = new Map();
 let budgetEditId = null, budgetEditorOpen = false, budgetInflationSaving = false, budgetDraft = null, budgetReorderMode = false, budgetUndoItem = null, budgetUndoTimer = null, transactionEditId = null, transactionUndoRows = [], transactionUndoTimer = null, aiImportGuideOpen = false;
@@ -213,6 +214,7 @@ function renderPageAtTop() {
   document.querySelector('#main-content')?.focus({ preventScroll:true });
 }
 function resetPageEditors() {
+  dividendFilters = {};
   settingsTab = 'general';
   onboardingCompletionNoticeVisible=false;
   transactionEditId=null;
@@ -309,8 +311,8 @@ async function hydrateBrowserData({ announceOnboardingCompletion = false } = {},
 function cost(transaction) { return calculateTransactionCost(transaction); }
 const readPortfolioSnapshot = memoizeLatest((transactions, marketCaches, dividendDateBasis, asOfDate, requiredThroughDate) =>
   calculatePortfolioSnapshot({ transactions, marketCaches, dividendDateBasis, asOfDate, requiredThroughDate }));
-function portfolioSnapshot() {
-  return readPortfolioSnapshot(transactions, marketCaches, settings.dividendDateBasis, today(), marketTargetDate());
+function portfolioSnapshot(basis = settings.dividendDateBasis) {
+  return readPortfolioSnapshot(transactions, marketCaches, basis, today(), marketTargetDate());
 }
 function grouped() { return portfolioSnapshot().holdings; }
 function cacheFor(symbol) { return marketCaches.find(c => c.symbol === symbol); }
@@ -354,8 +356,7 @@ function marketHeaderLabel(summary = marketSyncSummary()) {
   if (['PARTIAL','STALE','PENDING'].includes(summary.state)) return `截至 ${date} 收盤 · 部分資料待更新`;
   return `截至 ${date} 收盤`;
 }
-function dividendReceipts() { return portfolioSnapshot().dividendReceipts; }
-function dividendSummary() { return portfolioSnapshot().dividendSummary; }
+function dividendSummary(basis) { return portfolioSnapshot(basis).dividendSummary; }
 function dividendForecast() { return portfolioSnapshot().dividendForecast; }
 function isUpcomingDividend(row) { return (row.paymentDate || row.basis) > today(); }
 function metrics() { return portfolioSnapshot().metrics; }
@@ -1833,56 +1834,118 @@ function aiImportGuide() {
   if (!aiImportGuideOpen) return '';
   return `<div class="modal-backdrop ai-import-backdrop" id="aiImportBackdrop"><section class="ai-import-modal" role="dialog" aria-modal="true" aria-labelledby="aiImportTitle" aria-describedby="aiImportDescription"><div class="modal-header"><div><p class="eyebrow">AI 協助整理</p><h2 id="aiImportTitle">先整理，再匯入 CSV</h2></div><button class="modal-close" id="closeAiImportGuide" aria-label="關閉">×</button></div><p id="aiImportDescription">複製下方指令，連同券商對帳單、截圖或文字交給你常用的 AI；取得 CSV 後再回到這裡匯入。</p><textarea id="aiImportPrompt" class="ai-import-prompt" readonly aria-label="AI 整理持股指令">${aiImportPrompt()}</textarea><div class="ai-import-rules"><b>匯入前提醒</b><span>系統只接受買進相關紀錄；賣出資料目前不會納入持股計算。</span></div><div class="modal-actions"><button type="button" class="secondary" id="closeAiImportCancel">取消</button><button type="button" class="primary" id="copyAiImportPrompt">複製指令</button></div></section></div>`;
 }
-function dividendStockRow(symbol, year, months, max, index) {
-  const code = escapeHtml(symbol);
-  const name = escapeHtml(cacheFor(symbol)?.name || '');
-  const total = months.reduce((sum, month) => sum + month.value, 0);
-  const upcoming = months.reduce((sum, month) => sum + month.upcoming, 0);
-  const cells = months.map(({value, upcoming}, i) => {
-    const month = `${year}-${String(i + 1).padStart(2, '0')}`;
-    const label = `<span class="heatmap-month">${i + 1} 月</span>`;
-    const description = `${code} ${escapeHtml(year)} 年 ${i + 1} 月`;
-    if (!value) return `<span class="heatmap-cell is-empty" aria-label="${description} 無股息">${label}<b>—</b></span>`;
-    const status = !upcoming ? '已入帳' : upcoming === value ? '尚未發放' : '部分待發';
-    const intensity = value / max;
-    return `<button type="button" class="heatmap-cell has-value ${intensity >= .65 ? 'is-strong' : ''} ${upcoming ? 'is-upcoming' : ''}"
-      style="--intensity:${intensity}" data-dividend-month="${escapeHtml(month)}" data-dividend-symbol="${code}"
-      aria-label="${description}股息 ${fmt(value)}，${status}" aria-expanded="false" aria-controls="dividendDetails${index}">
-      ${label}<b>${money.format(value)}</b>${upcoming ? `<small>${upcoming === value ? '預計' : '部分待發'}</small>` : ''}
-    </button>`;
-  }).join('');
-  return `<section class="heatmap-row" aria-label="${code} 股息">
-    <h3>${code}<small>${name}</small></h3>
-    ${cells}
-    <div class="annual-breakdown">
-      <b><span class="heatmap-month">全年 </span>${money.format(total)}</b>
-      <span>入帳 ${money.format(total - upcoming)}</span>
-      ${upcoming ? `<span class="annual-upcoming">預計 ${money.format(upcoming)}</span>` : ''}
+function dividendMonthlyChart(months, values, upcoming, average, selected) {
+  const peak = Math.max(1, ...values);
+  const step = 10 ** Math.floor(Math.log10(peak / 4));
+  const interval = [1, 2, 2.5, 5, 10].find(unit => unit * step * 4 >= peak);
+  const scale = interval * step * 4;
+  const ticks = [0, 1, 2, 3, 4].map(i => {
+    const value = scale * i / 4;
+    const text = value >= 100000000 ? (value / 100000000) + '億'
+      : value >= 10000 ? (value / 10000) + '萬' : Number(value.toPrecision(3));
+    return `<span style="bottom:${25 * i}%"><small>${text}</small></span>`;
+  });
+  return `<div class="dividend-chart-title">
+      <h2>每月股息</h2>
+      <div class="dividend-key">
+        <span><i class="legend-paid"></i>已入帳</span>
+        <span><i class="legend-upcoming"></i>待入帳</span>
+        <span><i class="legend-average"></i>月平均</span>
+      </div>
     </div>
-    <div class="dividend-details" id="dividendDetails${index}" aria-live="polite" hidden></div>
+    <div class="dividend-chart">
+      <div class="dividend-grid" aria-hidden="true">
+        ${ticks.join('')}<i style="bottom:${average / scale * 100}%"></i>
+      </div>
+      <ol class="dividend-months" aria-label="每月股息合計，單位為元">
+        ${values.map((value, i) => {
+          const pending = upcoming[i];
+          const paid = Math.max(0, value - pending);
+          const split = pending && paid ? '部分待發' : pending ? '待入帳' : '已入帳';
+          const summary = `${i + 1} 月 · ${fmt(value)}${value ? ' · ' + split : ''}`;
+          return `<li>
+            <button type="button" data-dividend-month="${escapeHtml(months[i])}"
+              aria-pressed="${selected === i + 1}" aria-controls="dividendDetails"
+              aria-label="${summary}，已入帳 ${fmt(paid)}，待入帳 ${fmt(pending)}">
+              <span class="dividend-bar" style="height:${value / scale * 100}%">
+                <i class="legend-paid" style="height:${value ? paid / value * 100 : 0}%"></i>
+                <i class="legend-upcoming" style="height:${value ? pending / value * 100 : 0}%"></i>
+              </span>
+              <b>${value ? money.format(value) : '—'}</b>
+              <span class="dividend-month-label">${i + 1}<span> 月</span></span>
+              <span class="dividend-tooltip" aria-hidden="true">
+                ${summary}<br>已入帳 ${fmt(paid)} · 待入帳 ${fmt(pending)}
+              </span>
+            </button>
+          </li>`;
+        }).join('')}
+      </ol>
+    </div>`;
+}
+
+function dividendEvent(row) {
+  const status = !row.paymentDate ? '待確認' : isUpcomingDividend(row) ? '待入帳' : '已入帳';
+  const name = cacheFor(row.symbol)?.name || '';
+  return `<tr class="dividend-event">
+    <th scope="row"><b>${escapeHtml(row.symbol)}</b> <small>${escapeHtml(name)}</small></th>
+    <td class="receipt-ex"><span>除息 </span>${escapeHtml(row.exDate || '待確認')}</td>
+    <td class="receipt-payment"><span>發放 </span>${escapeHtml(row.paymentDate || '待確認')}</td>
+    <td class="receipt-cash"><span>× </span>${fmtPerShare(row.cash)}</td>
+    <td class="receipt-shares">${fmtShares(row.eligible)}<span> 股</span></td>
+    <td class="receipt-amount">${fmt(row.amount)}</td>
+    <td class="receipt-state ${status === '已入帳' ? '' : 'is-pending'}">${status}</td>
+  </tr>`;
+}
+
+function dividendDetails(rows, symbols, selectedMonth, selectedStock) {
+  const stockRows = rows.filter(row => !selectedStock || row.symbol === selectedStock);
+  const matches = stockRows.filter(row => !selectedMonth || Number(row.basis.slice(5, 7)) === selectedMonth)
+    .sort((a, b) => a.basis.localeCompare(b.basis) || a.symbol.localeCompare(b.symbol));
+  const sum = events => events.reduce((total, row) => total + row.amount, 0);
+  const pageSize = 6;
+  const pages = Math.ceil(matches.length / pageSize);
+  const index = Math.min(dividendFilters.index ?? 0, Math.max(0, pages - 1));
+  const visible = matches.slice(index * pageSize, (index + 1) * pageSize);
+  const option = (value, label, selected) =>
+    `<option value="${escapeHtml(value)}"${value === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  const annual = selectedStock ? `<p class="dividend-stock-total">${escapeHtml(selectedStock)} 全年 ${fmt(sum(stockRows))}
+    · 已入帳 ${fmt(sum(stockRows.filter(row => !isUpcomingDividend(row))))}
+    · 待入帳 ${fmt(sum(stockRows.filter(isUpcomingDividend)))}</p>` : '';
+  return `<section class="panel dividend-details" id="dividendDetails">
+    <div class="dividend-heading">
+      <div class="dividend-caption">
+        <h2>配息明細</h2>
+        <span role="status">${matches.length} 筆 · 合計 <strong>${fmt(sum(matches))}</strong></span>
+      </div>
+      <div class="dividend-actions">
+        <select id="dividendMonth" aria-label="配息月份">
+          ${option(0, '全部月份', selectedMonth)}
+          ${Array.from({length:12}, (_, i) => option(i + 1, (i + 1) + ' 月', selectedMonth)).join('')}
+        </select>
+        <select id="dividendStock" aria-label="股票">
+          ${option('', '全部持股', selectedStock)}
+          ${symbols.map(symbol => option(symbol, symbol + ' ' + (cacheFor(symbol)?.name || ''), selectedStock)).join('')}
+        </select>
+      </div>
+    </div>
+    ${annual}
+    ${matches.length ? `<table class="dividend-table" aria-label="配息紀錄">
+      <thead><tr><th scope="col">持股</th><th scope="col">除息日</th><th scope="col">發放日</th>
+        <th scope="col">每股股息</th><th scope="col">股數</th><th scope="col">股息</th><th scope="col">狀態</th></tr></thead>
+      <tbody>${visible.map(dividendEvent).join('')}</tbody>
+    </table>` : `<div class="dividend-no-match">${selectedMonth} 月沒有符合條件的配息紀錄。
+      <button class="secondary" id="dividendAll" type="button">查看全年配息</button></div>`}
+    ${pages > 1 ? `<div class="dividend-pagination">
+      <button class="secondary" type="button" id="dividendPrev" data-index="${index - 1}" ${index === 0 ? 'disabled' : ''}>上一頁</button>
+      <span role="status">${index + 1} / ${pages}</span>
+      <button class="secondary" type="button" id="dividendNext" data-index="${index + 1}" ${index + 1 === pages ? 'disabled' : ''}>下一頁</button>
+    </div>` : ''}
   </section>`;
 }
 
-function dividendMonthlyChart(monthlyValues, upcomingValues) {
-  const peak = Math.max(1, ...monthlyValues);
-  return `<ol class="dividend-months" aria-label="每月股息合計，單位為元">
-    ${monthlyValues.map((value, i) => {
-      const upcoming = upcomingValues[i];
-      const paid = Math.max(0, value - upcoming);
-      return `<li>
-        <span>${i + 1} 月</span>
-        <span class="dividend-bar" aria-hidden="true">
-          <i style="--share:${paid / peak * 100}%"></i><i style="--share:${upcoming / peak * 100}%"></i>
-        </span>
-        <b>${value ? money.format(value) : '—'}</b>
-        <span class="sr-only">已入帳 ${fmt(paid)}，尚未發放 ${fmt(upcoming)}</span>
-      </li>`;
-    }).join('')}
-  </ol>`;
-}
-
 function dividendsPage() {
-  const d = dividendSummary();
+  const basis = dividendFilters.basis || settings.dividendDateBasis;
+  const d = dividendSummary(basis);
   if (!d.rows.length) return `<section class="panel dividend-empty">
     <div class="empty-icon" aria-hidden="true"></div>
     <h2>尚未有可用配息資料</h2>
@@ -1894,23 +1957,13 @@ function dividendsPage() {
   const currentYear = String(period.year);
   const year = years.includes(String(dividendYear)) ? String(dividendYear) : (years.includes(currentYear) ? currentYear : years[0]);
   const yearLabel = escapeHtml(year);
-  const groups = new Map();
+  const yearRows = d.rows.filter(row => row.basis.startsWith(year));
+  const symbols = [...new Set(yearRows.map(row => row.symbol))].sort((a, b) => a.localeCompare(b));
   const upcomingValues = Array(12).fill(0);
-  let max = 1;
-  let hasUnknownDate = false;
-  for (const row of d.rows) {
-    if (!row.basis.startsWith(year)) continue;
+  const hasUnknownDate = yearRows.some(row => !row.paymentDate);
+  for (const row of yearRows) {
     const i = Number(row.basis.slice(5, 7)) - 1;
-    if (!Number.isInteger(i) || i < 0 || i > 11) continue;
-    if (!groups.has(row.symbol)) {
-      groups.set(row.symbol, Array.from({length:12}, () => ({value:0, upcoming:0})));
-    }
-    const month = groups.get(row.symbol)[i];
-    month.value += row.amount;
-    max = Math.max(max, month.value);
-    if (!row.paymentDate) hasUnknownDate = true;
-    if (isUpcomingDividend(row)) {
-      month.upcoming += row.amount;
+    if (Number.isInteger(i) && i >= 0 && i < 12 && isUpcomingDividend(row)) {
       upcomingValues[i] += row.amount;
     }
   }
@@ -1924,114 +1977,87 @@ function dividendsPage() {
   const averageHint = year === currentYear
     ? `今年 1 月至 ${period.month} 月已發放股息的平均，不含尚未發放的金額。`
     : '全年預估股息除以 12，無股息月份以 0 計算。';
-  const basis = settings.dividendDateBasis === 'PAYMENT_DATE' ? '發放日' : '除息日';
-  const rows = [...groups.keys()].sort((a, b) => a.localeCompare(b))
-    .map((symbol, index) => dividendStockRow(symbol, year, groups.get(symbol), max, index)).join('');
+  const selectedStock = symbols.includes(dividendFilters.stock) ? dividendFilters.stock : '';
+  const selectedMonth = dividendFilters.month ?? (year === currentYear && monthlyValues[period.month - 1] ? period.month : 0);
+  const byPayment = basis === 'PAYMENT_DATE';
   return `<div class="dividend-page">
-    <section class="panel dividend-overview">
-      <div class="dividend-heading">
-        <div><h2>${yearLabel} 年股息概況</h2><p>依${basis}歸屬月份，共 ${groups.size} 檔配息</p></div>
-        <div class="dividend-actions">
-          <label class="dividend-year-picker" for="dividendYear">
-            <span>顯示年度</span><select id="dividendYear">
-              ${years.map(y => `<option value="${escapeHtml(y)}" ${y === year ? 'selected' : ''}>${escapeHtml(y)} 年</option>`).join('')}
-            </select>
-          </label>
-          <button type="button" class="secondary" data-page="settings">調整計算方式</button>
-        </div>
+    <div class="dividend-toolbar">
+      <div class="dividend-actions">
+        <label class="dividend-year-picker" for="dividendYear">
+          <span>顯示年度</span><select id="dividendYear">
+            ${years.map(y => `<option value="${escapeHtml(y)}" ${y === year ? 'selected' : ''}>${escapeHtml(y)} 年</option>`).join('')}
+          </select>
+        </label>
+        <span class="dividend-count">${symbols.length} 檔配息</span>
       </div>
+      <div class="dividend-basis" role="group" aria-label="本頁月份歸屬">
+        <button type="button" id="dividendPayment" aria-pressed="${byPayment}">依發放日</button>
+        <button type="button" id="dividendEx" aria-pressed="${!byPayment}">依除息日</button>
+      </div>
+    </div>
+    <section class="panel dividend-overview" aria-label="${yearLabel} 年股息概況">
       <div class="dividend-metrics">
         <article><p>全年預估股息</p><strong>${fmt(total)}</strong></article>
-        <article><p><i class="legend-paid"></i>已入帳</p><strong>${fmt(paid)}</strong></article>
-        <article><p><i class="legend-upcoming"></i>尚未發放</p><strong>${fmt(upcoming)}</strong></article>
-        <article><p>${yearLabel} 年平均月股息</p><strong>${fmt(average)}</strong></article>
+        <article><p>已入帳</p><strong>${fmt(paid)}</strong></article>
+        <article><p>待入帳</p><strong>${fmt(upcoming)}</strong></article>
+        <article><p>平均月股息</p><strong>${fmt(average)}</strong></article>
       </div>
-      ${dividendMonthlyChart(monthlyValues, upcomingValues)}
-      <p class="dividend-note">平均月股息為${averageHint}${hasUnknownDate ? '發放日未確認的紀錄，暫以除息日判定入帳。' : ''}</p>
+      ${dividendMonthlyChart(monthKeys, monthlyValues, upcomingValues, average, selectedMonth)}
+      ${hasUnknownDate ? '<p class="dividend-note">發放日未確認的紀錄，暫以除息日判定入帳。</p>' : ''}
     </section>
-    <section class="panel dividend-heatmap-panel">
-      <div class="dividend-heading">
-        <div><h2>${yearLabel} 年股息月曆</h2><p>點選金額查看配息明細，單位為元。</p></div>
-        <div class="heatmap-guide">
-          <span><i class="legend-paid"></i>藍色越深，入帳越多</span>
-          <span><i class="legend-upcoming"></i>含尚未發放</span>
-        </div>
-      </div>
-      <div class="dividend-heatmap">
-        <div class="heatmap-head" aria-hidden="true"><span>股票</span>
-          ${monthlyValues.map((_, i) => `<span>${i + 1} 月</span>`).join('')}<span>全年合計</span>
-        </div>
-        ${rows}
-        <div class="heatmap-total"><span>月合計</span>
-          ${monthlyValues.map(value => `<span>${value ? money.format(value) : '—'}</span>`).join('')}
-          <span>${money.format(total)}</span>
-        </div>
-      </div>
-      <p class="dividend-note">依除息前最後交易日的持股與每股現金股利估算，全年合計包含已公告、尚未發放的股息。</p>
-      <div id="dividendTooltip" class="dividend-tooltip" role="tooltip" hidden></div>
-    </section>
+    ${dividendDetails(yearRows, symbols, selectedMonth, selectedStock)}
+    <div class="dividend-actions dividend-help">
+      <p class="dividend-note">圖表顯示全部持股，依除息前最後交易日的持股與每股現金股利估算。全年合計包含已公告、尚未發放的股息。<br>
+        平均月股息為${averageHint}日期切換僅適用於本頁。</p>
+      <button type="button" class="secondary" data-page="settings">調整計算方式</button>
+    </div>
   </div>`;
 }
 
-function dividendTooltipContent(month, symbol) {
-  const rows = dividendReceipts().filter(row => row.basis.slice(0, 7) === month && row.symbol === symbol)
-    .sort((a, b) => b.amount - a.amount);
-  return `<b>${escapeHtml(symbol)} · ${escapeHtml(month)}</b>${rows.map(row => `
-    <div class="dividend-event">
-      <div class="dividend-dates">
-        <span>除息日 ${escapeHtml(row.exDate || '待確認')}</span>
-        <span>發放日 ${escapeHtml(row.paymentDate || '待確認')}</span>
-      </div>
-      <div><span>${fmtShares(row.eligible)} 股 × ${fmtPerShare(row.cash)}</span>
-        <strong>${!row.paymentDate ? '待確認' : isUpcomingDividend(row) ? '預計' : '已入帳'} ${fmt(row.amount)}</strong>
-      </div>
-    </div>`).join('')}`;
-}
-
-function bindDividendTooltip() {
-  const tooltip = document.querySelector('#dividendTooltip');
-  if (!tooltip) return;
-  const hide = () => { tooltip.hidden = true; };
-  document.querySelectorAll('.heatmap-cell.has-value').forEach(cell => {
-    const details = cell.closest('.heatmap-row').querySelector('.dividend-details');
-    const content = () => dividendTooltipContent(cell.dataset.dividendMonth, cell.dataset.dividendSymbol);
-    const show = () => {
-      if (cell.getAttribute('aria-expanded') === 'true') return;
-      tooltip.innerHTML = content();
-      tooltip.hidden = false;
-      if (tooltip.scrollHeight > tooltip.clientHeight) {
-        tooltip.textContent = '點選金額展開完整明細';
-      }
-      const rect = cell.getBoundingClientRect();
-      const left = Math.min(rect.left, window.innerWidth - tooltip.offsetWidth - 10);
-      const above = rect.top - tooltip.offsetHeight - 8;
-      tooltip.style.left = `${Math.max(10, left)}px`;
-      tooltip.style.top = `${above >= 8 ? above : rect.bottom + 8}px`;
-    };
-    const close = () => {
-      const previous = details.parentElement.querySelector('[aria-expanded="true"]');
-      previous?.setAttribute('aria-expanded', 'false');
-      details.hidden = true;
-    };
-    cell.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') show(); });
-    cell.addEventListener('pointerleave', hide);
-    cell.addEventListener('focus', () => { if (cell.matches(':focus-visible')) show(); });
-    cell.addEventListener('blur', hide);
-    cell.addEventListener('click', () => {
-      hide();
-      const open = cell.getAttribute('aria-expanded') !== 'true';
-      close();
-      if (!open) return;
-      details.innerHTML = content();
-      details.hidden = false;
-      cell.setAttribute('aria-expanded', 'true');
-      details.scrollIntoView({block:'nearest'});
+function bindDividendFilters() {
+  const container = document.querySelector('.dividend-page');
+  if (!container) return;
+  function refresh(changes, selector) {
+    dividendFilters = { ...dividendFilters, index:0, ...changes };
+    render();
+    const target = document.querySelector(selector);
+    const focus = target?.disabled ? document.querySelector('.dividend-pagination button:enabled') : target;
+    focus?.focus({preventScroll:true});
+  }
+  const month = container.querySelector('#dividendMonth');
+  const stock = container.querySelector('#dividendStock');
+  container.querySelector('#dividendYear').addEventListener('change', event => {
+    dividendYear = event.target.value;
+    refresh({month:null, stock:''}, '#dividendYear');
+  });
+  month.addEventListener('change', () => refresh({month:Number(month.value)}, '#dividendMonth'));
+  stock.addEventListener('change', () => refresh({stock:stock.value}, '#dividendStock'));
+  container.querySelector('#dividendAll')?.addEventListener('click', () => refresh({month:0}, '#dividendMonth'));
+  for (const [id, basis] of [['dividendPayment','PAYMENT_DATE'], ['dividendEx','EX_DIVIDEND_DATE']]) {
+    container.querySelector('#' + id).addEventListener('click', () => {
+      dividendYear = container.querySelector('#dividendYear').value;
+      refresh({basis, month:Number(month.value)}, '#' + id);
     });
-    cell.addEventListener('keydown', event => {
+  }
+  container.querySelectorAll('[data-dividend-month]').forEach(button => {
+    const key = button.dataset.dividendMonth;
+    const selector = `[data-dividend-month="${key}"]`;
+    button.addEventListener('click', () => {
+      const value = Number(key.slice(5));
+      refresh({month:Number(month.value) === value ? 0 : value}, selector);
+    });
+    button.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
-        hide();
-        close();
+        refresh({month:0}, selector);
+        document.querySelector(selector)?.classList.add('hide-tip');
       }
+    });
+    button.addEventListener('pointerleave', () => button.classList.remove('hide-tip'));
+    button.addEventListener('blur', () => button.classList.remove('hide-tip'));
+  });
+  container.querySelectorAll('.dividend-pagination button').forEach(button => {
+    button.addEventListener('click', () => {
+      refresh({index:Number(button.dataset.index)}, '#' + button.id);
     });
   });
 }
@@ -2682,12 +2708,7 @@ function bind() {
   if (page === 'budget') bindBudgetPage();
   if (page === 'retirement-calculator') bindRetirementCalculator();
   bindTrendInteractions();
-  bindDividendTooltip();
-  document.querySelector('#dividendYear')?.addEventListener('change', event => {
-    dividendYear = event.target.value;
-    render();
-    document.querySelector('#dividendYear')?.focus({preventScroll:true});
-  });
+  bindDividendFilters();
   marketBrowser.bind(document);
   document.querySelector('#marketSync')?.addEventListener('click',()=>syncMarket()); document.querySelector('#divSync')?.addEventListener('click',()=>syncMarket());
   const imp = () => filePicker('text/csv,.csv', importCsv); document.querySelector('#emptyImport')?.addEventListener('click',imp); document.querySelectorAll('[data-transaction-import]').forEach(button=>button.addEventListener('click',imp));
