@@ -25,6 +25,7 @@ test('autosave snapshots input and cancellation invalidates retries and schedule
   fail=true;writer.schedule({count:5});await writer.flush();
   writer.schedule({count:6});await writer.cancel();fail=false;await retry();
   assert.deepEqual(values,[9]);
+  assert.equal(await writer.flush(), true, 'the old failure must not block backups after replacement');
   writer.schedule({count:7});await writer.flush();assert.deepEqual(values,[9,7]);
 });
 

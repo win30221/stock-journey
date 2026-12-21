@@ -34,7 +34,9 @@ export async function fetchFinMindData(dataset, symbol = null, startDate = null,
     }
     if (!body) throw Error('FinMind 回傳格式無法解析');
     if (body.status && body.status !== 200) throw Error(body.msg || `FinMind status ${body.status}`);
-    if (!Array.isArray(body.data)) throw Error('FinMind 回傳資料集合格式錯誤');
+    if (!Array.isArray(body.data) || body.data.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+      throw Error('FinMind 回傳資料集合格式錯誤');
+    }
     return body.data;
   };
   try {

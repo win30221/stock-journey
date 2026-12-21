@@ -37,6 +37,30 @@ test('backup validation rejects malformed or duplicate records before restore', 
   assert.throws(() => validateBackupPayload({...valid,budgetItems:[{...valid.budgetItems[0],amountBaseMonth:'2026-13'}]},3,['MANUAL_BUY']), /金額基準月/);
 });
 
+test('backup and account validation reject coerced keys and stock symbols before replacing records', async () => {
+  const { readBackupPayload } = await import('../frontend/js/domain/backup.js');
+  const { validateAccountData } = await import('../backend/server/api.mjs');
+  const transaction = {id:'trade:1', date:'2026-08-30', acquisitionType:'MANUAL_BUY', symbol:'0050', quantity:1, price:100, fee:0};
+  const data = {transactions:[transaction], budgetPlans:[], budgetItems:[]};
+  const read = records => readBackupPayload({...records, schemaVersion:3, settings:{}}, 3, ['MANUAL_BUY']);
+  const validate = records => validateAccountData({...records, settings:[]});
+  for (const id of [42, 'trade:1', '1790000000000-0.125']) {
+    const records = {...data, transactions:[{...transaction, id}]};
+    assert.equal(read(records).transactions[0].id, id);
+    assert.equal(JSON.parse(validate(records)).transactions[0].id, id);
+  }
+  for (const id of [true, ['trade'], {}]) {
+    const records = {...data, transactions:[{...transaction, id}]};
+    assert.throws(() => read(records), /id 格式不安全/);
+    assert.throws(() => validate(records), /id 格式不安全/);
+  }
+  for (const symbol of [2330, ['0050'], true]) {
+    const records = {...data, transactions:[{...transaction, symbol}]};
+    assert.throws(() => read(records), /股票代號格式錯誤/);
+    assert.throws(() => validate(records), /股票代號格式錯誤/);
+  }
+});
+
 test('corrupted local storage is surfaced without overwriting the raw value', async () => {
   const raw = '{broken json';
   global.localStorage = {

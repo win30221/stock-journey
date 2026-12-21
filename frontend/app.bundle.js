@@ -50,7 +50,7 @@
   function validateTransactionFields(row, { acquisitionTypes = Object.keys(ACQUISITIONS) } = {}) {
     if (!isIsoCalendarDate(row.date)) return { field: "date", code: "invalidDate" };
     if (!acquisitionTypes.includes(row.acquisitionType)) return { field: "acquisitionType", code: "invalidAcquisitionType" };
-    if (!TRANSACTION_SYMBOL_PATTERN.test(row.symbol || "")) return { field: "symbol", code: "invalidSymbol" };
+    if (typeof row.symbol !== "string" || !TRANSACTION_SYMBOL_PATTERN.test(row.symbol)) return { field: "symbol", code: "invalidSymbol" };
     const quantity = Number(row.quantity), price = Number(row.price), fee = Number(row.fee);
     if (!(Number.isFinite(quantity) && Number.isInteger(quantity) && quantity >= 1)) return { field: "quantity", code: "invalidQuantity" };
     if (row.acquisitionType !== "STOCK_DIVIDEND" && !(Number.isFinite(price) && price > 0)) return { field: "price", code: "invalidPrice" };
@@ -119,10 +119,10 @@
     const amount = price * units - basis;
     return { amount, percent: basis > 0 ? amount / basis * 100 : null };
   }
-  function calculateHoldingGroups(transactionRows, marketCaches2 = [], asOfDate = "9999-12-31") {
+  function calculateHoldingGroups(transactionRows2, marketCaches2 = [], asOfDate = "9999-12-31") {
     const groups = /* @__PURE__ */ new Map();
     const splits = new Map(marketCaches2.map((cache) => [cache.symbol, cache.splits || []]));
-    transactionRows.filter((row) => !row.date || row.date <= asOfDate).forEach((row) => {
+    transactionRows2.filter((row) => !row.date || row.date <= asOfDate).forEach((row) => {
       const group = groups.get(row.symbol) || { symbol: row.symbol, qty: 0, acquisition: 0, external: 0, reinvested: 0 };
       const transactionCost = calculateTransactionCost(row);
       group.qty += splitAdjustedQuantity(row, splits.get(row.symbol), asOfDate);
@@ -1281,8 +1281,14 @@
   function quantityFromIndex(index, symbol, date) {
     return quantityAtDate(index.get(symbol) || [], symbol, index.splits.get(symbol), date);
   }
-  function priceDateIndex(marketCaches2) {
-    return new Map(marketCaches2.map((cache) => [cache.symbol, (cache.prices || []).map((price) => price.date).sort()]));
+  function priceDateIndex(marketCaches2, events) {
+    const symbols = new Set(events.map((event) => event.symbol));
+    const dates = /* @__PURE__ */ new Map();
+    for (const cache of marketCaches2) {
+      if (!symbols.has(cache.symbol)) continue;
+      dates.set(cache.symbol, (cache.prices || []).map((price) => price.date).sort());
+    }
+    return dates;
   }
   function previousDateFromIndex(index, symbol, date) {
     const dates = index.get(symbol) || [];
@@ -1298,10 +1304,11 @@
   }
   function calculateDividendReceipts({ transactions: transactions2, marketCaches: marketCaches2, dateBasis }) {
     const quantities = transactionQuantityIndex(transactions2, marketCaches2);
-    const priceDates = priceDateIndex(marketCaches2);
-    return marketCaches2.flatMap((cache) => (cache.dividends || []).map((dividend) => ({ ...dividend, symbol: cache.symbol }))).filter((dividend) => Number(dividend.cash) > 0 && (dividend.paymentDate || dividend.exDate)).map((dividend) => {
+    const events = marketCaches2.filter((cache) => quantities.has(cache.symbol)).flatMap((cache) => (cache.dividends || []).filter((dividend) => Number(dividend.cash) > 0 && dividend.exDate).map((dividend) => ({ ...dividend, symbol: cache.symbol })));
+    const priceDates = priceDateIndex(marketCaches2, events);
+    return events.map((dividend) => {
       const basis = dateBasis === "EX_DIVIDEND_DATE" ? dividend.exDate : dividend.paymentDate || dividend.exDate;
-      const eligibleDate = dividend.exDate ? previousDateFromIndex(priceDates, dividend.symbol, dividend.exDate) : null;
+      const eligibleDate = previousDateFromIndex(priceDates, dividend.symbol, dividend.exDate);
       const eligible = eligibleDate ? quantityFromIndex(quantities, dividend.symbol, eligibleDate) * splitFactor(quantities.splits.get(dividend.symbol), eligibleDate, dividend.exDate) : 0;
       return { ...dividend, basis, eligibleDate, eligible, amount: eligible * Number(dividend.cash) };
     }).filter((dividend) => dividend.eligible > 0 && dividend.basis);
@@ -1309,33 +1316,39 @@
   function calculateProjectedAnnualDividends({ transactions: transactions2, marketCaches: marketCaches2, asOfDate, requiredThroughDate = asOfDate }) {
     const end = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate || "") ? asOfDate : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
     const startDate = /* @__PURE__ */ new Date(`${end}T00:00:00Z`);
+    if (end.endsWith("-02-29")) startDate.setUTCDate(28);
     startDate.setUTCFullYear(startDate.getUTCFullYear() - 1);
     const start = startDate.toISOString().slice(0, 10);
     const quantities = transactionQuantityIndex(transactions2, marketCaches2);
+    const currentQuantities = /* @__PURE__ */ new Map();
+    for (const symbol of quantities.keys()) {
+      const quantity = quantityFromIndex(quantities, symbol, end);
+      if (quantity > 0) currentQuantities.set(symbol, quantity);
+    }
     const requiredThrough = /^\d{4}-\d{2}-\d{2}$/.test(requiredThroughDate || "") ? requiredThroughDate : end;
     const cachesBySymbol = new Map(marketCaches2.map((cache) => [cache.symbol, cache]));
-    const coverage = [...quantities.keys()].filter((symbol) => quantityFromIndex(quantities, symbol, end) > 0).map((symbol) => {
+    const coverage = [...currentQuantities.keys()].map((symbol) => {
       const cache = cachesBySymbol.get(symbol);
       const from = cache?.dividendCoverageFrom || null;
       const through = cache?.dividendCheckedThrough || null;
       return { symbol, from, through, complete: Boolean(from && from <= start && through && through >= requiredThrough && splitCoverageComplete(cache, requiredThrough)) };
     });
     const incompleteSymbols = coverage.filter((row) => !row.complete).map((row) => row.symbol);
-    const rows = marketCaches2.flatMap((cache) => (cache.dividends || []).map((dividend) => ({ ...dividend, symbol: cache.symbol }))).filter((dividend) => Number(dividend.cash) > 0).filter((dividend) => {
+    const rows = marketCaches2.filter((cache) => currentQuantities.has(cache.symbol)).flatMap((cache) => (cache.dividends || []).map((dividend) => ({ ...dividend, symbol: cache.symbol }))).filter((dividend) => Number(dividend.cash) > 0).filter((dividend) => {
       const eventDate = dividend.exDate || dividend.paymentDate;
       return eventDate && eventDate > start && eventDate <= end;
     }).map((dividend) => {
-      const quantity = quantityFromIndex(quantities, dividend.symbol, end);
+      const quantity = currentQuantities.get(dividend.symbol);
       const eventDate = dividend.exDate || dividend.paymentDate;
       const cash = Number(dividend.cash) / splitFactor(cachesBySymbol.get(dividend.symbol)?.splits, eventDate, end);
       return { symbol: dividend.symbol, date: eventDate, cash, originalCash: Number(dividend.cash), quantity, amount: quantity * cash };
     }).filter((row) => row.amount > 0);
     return { start, end, rows, annual: rows.reduce((total, row) => total + row.amount, 0), coverageComplete: incompleteSymbols.length === 0, incompleteSymbols, coverage };
   }
-  function summarizeDividends(receipts, transactionRows, now = /* @__PURE__ */ new Date(), currentDate = null) {
+  function summarizeDividends(receipts, transactionRows2, now = /* @__PURE__ */ new Date(), currentDate = null) {
     const months = [];
     const cursor = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const first = transactionRows.length ? [...transactionRows].sort((a, b) => a.date.localeCompare(b.date))[0].date.slice(0, 7) : null;
+    const first = transactionRows2.length ? [...transactionRows2].sort((a, b) => a.date.localeCompare(b.date))[0].date.slice(0, 7) : null;
     while (first && `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}` >= first) {
       months.unshift(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}`);
       cursor.setMonth(cursor.getMonth() - 1);
@@ -1354,8 +1367,9 @@
   }
 
   // js/domain/stock-catalog.js
+  var symbolOrder = new Intl.Collator("zh-Hant", { numeric: true });
   function stockSearchText(value) {
-    return String(value || "").trim().toLocaleLowerCase("zh-Hant").replace(/\s+/g, "");
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, "");
   }
   function normaliseStockCatalog(rows = []) {
     const stocks = /* @__PURE__ */ new Map();
@@ -1370,37 +1384,56 @@
         type: String(row.type ?? row.securityType ?? existing?.type ?? "").trim() || null
       });
     });
-    return [...stocks.values()].sort((a, b) => a.symbol.localeCompare(b.symbol, "zh-Hant", { numeric: true }));
+    return [...stocks.values()].sort((a, b) => symbolOrder.compare(a.symbol, b.symbol));
   }
   function mergeStockCatalogs(...catalogs) {
     return normaliseStockCatalog(catalogs.flat());
   }
-  function searchStockCatalog(catalog, query, limit = 8) {
+  function searchEntry(stock) {
+    return { stock, symbol: stockSearchText(stock.symbol), name: stockSearchText(stock.name) };
+  }
+  function rankedSuggestions(entries, query, limit) {
     const needle = stockSearchText(query);
     if (!needle) return [];
-    return catalog.map((stock) => {
-      const symbol = stockSearchText(stock.symbol), name = stockSearchText(stock.name);
-      const rank = symbol === needle ? 0 : name === needle ? 1 : symbol.startsWith(needle) ? 2 : name.startsWith(needle) ? 3 : symbol.includes(needle) ? 4 : name.includes(needle) ? 5 : 99;
-      return { stock, rank };
-    }).filter((result) => result.rank < 99).sort((a, b) => a.rank - b.rank || a.stock.symbol.localeCompare(b.stock.symbol, "zh-Hant", { numeric: true })).slice(0, Math.max(1, limit)).map((result) => result.stock);
+    const max = Math.max(1, limit);
+    const matches = [[], [], [], [], [], []];
+    for (const { stock, symbol, name } of entries) {
+      const rank = symbol === needle ? 0 : name === needle ? 1 : symbol.startsWith(needle) ? 2 : name.startsWith(needle) ? 3 : symbol.includes(needle) ? 4 : name.includes(needle) ? 5 : -1;
+      if (rank !== -1 && matches[rank].length < max) matches[rank].push(stock);
+    }
+    return matches.flat().slice(0, max);
   }
-  function resolveStockQuery(catalog, query) {
-    const needle = stockSearchText(query);
-    if (!needle) return null;
-    return catalog.find((stock) => stockSearchText(stock.symbol) === needle) || catalog.find((stock) => stockSearchText(stock.name) === needle) || null;
+  function createStockCatalogIndex(catalog) {
+    const bySymbol = /* @__PURE__ */ new Map(), byName = /* @__PURE__ */ new Map();
+    const entries = catalog.map(searchEntry);
+    for (const { stock, symbol, name } of entries) {
+      if (!bySymbol.has(symbol)) bySymbol.set(symbol, stock);
+      if (!byName.has(name)) byName.set(name, stock);
+    }
+    entries.sort((a, b) => symbolOrder.compare(a.stock.symbol, b.stock.symbol));
+    return {
+      resolve(query) {
+        const needle = stockSearchText(query);
+        return needle ? bySymbol.get(needle) || byName.get(needle) || null : null;
+      },
+      suggestions(query, limit = 8) {
+        return rankedSuggestions(entries, query, limit);
+      }
+    };
   }
 
   // js/lib/date.js
+  var taipeiFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: TAIPEI_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  });
   function taipeiClock(date = /* @__PURE__ */ new Date()) {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-      timeZone: TAIPEI_TIME_ZONE,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23"
-    }).formatToParts(date).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+    const parts = Object.fromEntries(taipeiFormatter.formatToParts(date).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
     return { date: `${parts.year}-${parts.month}-${parts.day}`, year: Number(parts.year), month: Number(parts.month), day: Number(parts.day), hour: Number(parts.hour), minute: Number(parts.minute) };
   }
   var today = () => taipeiClock().date;
@@ -1421,7 +1454,10 @@
   function resolveMarketTargetDate(now = /* @__PURE__ */ new Date(), tradingDates = []) {
     const clock = taipeiClock(now), afterReady = clock.hour * 60 + clock.minute >= MARKET_DATA_READY_MINUTES;
     const candidate = isWeekday(clock.date) && afterReady ? clock.date : shiftDate(clock.date, -1);
-    const calendarTarget = (tradingDates || []).filter((date) => date <= candidate).sort().at(-1);
+    let calendarTarget = null;
+    for (const date of tradingDates || []) {
+      if (date <= candidate && (!calendarTarget || date > calendarTarget)) calendarTarget = date;
+    }
     return calendarTarget || (!isWeekday(candidate) ? previousWeekday(clock.date) : candidate);
   }
   function isWaitingForTodayClose(now = /* @__PURE__ */ new Date()) {
@@ -1468,7 +1504,9 @@
       }
       if (!body) throw Error("FinMind 回傳格式無法解析");
       if (body.status && body.status !== 200) throw Error(body.msg || `FinMind status ${body.status}`);
-      if (!Array.isArray(body.data)) throw Error("FinMind 回傳資料集合格式錯誤");
+      if (!Array.isArray(body.data) || body.data.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+        throw Error("FinMind 回傳資料集合格式錯誤");
+      }
       return body.data;
     };
     try {
@@ -1502,6 +1540,7 @@
     fetchData = fetchFinMindData
   } = {}) {
     let stockCatalog = [], stockCatalogStatus = "idle", stockCatalogError = "";
+    let stockIndex = createStockCatalogIndex(stockCatalog);
     let stockCatalogRequest = null, activeStockSuggestion = -1;
     function knownStockCatalog() {
       const cached = getMarketCaches().filter((row) => row.name).map((row) => ({ symbol: row.symbol, name: row.name, type: row.securityType }));
@@ -1522,8 +1561,9 @@
       } catch {
       }
     }
-    function setStockCatalog(rows, persist = true) {
-      stockCatalog = mergeStockCatalogs(rows, knownStockCatalog());
+    function setStockCatalog(rows, persist = true, known = knownStockCatalog()) {
+      stockCatalog = mergeStockCatalogs(rows, known);
+      stockIndex = createStockCatalogIndex(stockCatalog);
       if (persist && stockCatalog.length) saveStockCatalogCache(stockCatalog);
       return stockCatalog;
     }
@@ -1551,7 +1591,7 @@
       return stockCatalogRequest;
     }
     function stockSuggestionRows(query) {
-      return searchStockCatalog(stockCatalog, query, 8);
+      return stockIndex.suggestions(query);
     }
     function stockTypeLabel(type) {
       return { twse: "上市", tpex: "上櫃", emerging: "興櫃" }[String(type || "").toLowerCase()] || type || "";
@@ -1661,10 +1701,15 @@
         return result;
       },
       refreshKnownCatalog() {
-        stockCatalog = mergeStockCatalogs(stockCatalog, knownStockCatalog());
+        const known = knownStockCatalog();
+        const changed = known.some(({ symbol, name, type }) => {
+          const current = stockIndex.resolve(symbol);
+          return current?.symbol !== symbol || current.name !== name || type && current.type !== type;
+        });
+        if (changed) setStockCatalog(stockCatalog, false, known);
       },
       resolve(query) {
-        return resolveStockQuery(stockCatalog, query);
+        return stockIndex.resolve(query);
       }
     };
   }
@@ -1758,6 +1803,7 @@
         pending = null;
         latestValue = {};
         latestOnSaved = void 0;
+        queue = queue.then(() => true);
         await queue;
       }
     };
@@ -2491,13 +2537,17 @@
     const contributionValue = monthlyRate ? Math.max(0, Number(monthlyContribution) || 0) * (((1 + monthlyRate) ** months - 1) / monthlyRate) : Math.max(0, Number(monthlyContribution) || 0) * months;
     return startingValue + contributionValue;
   }
+  function fundingGap(required, available, scale = required) {
+    const gap = Math.max(0, required - available);
+    return Number.isFinite(gap) && gap <= 4 * Number.EPSILON * Math.abs(scale) ? 0 : gap;
+  }
   function calculateRequiredMonthlyContribution({ targetAssets = 0, principal = 0, annualReturnRate = 0, years = 0 }) {
     const months = Math.max(0, Math.round(Number(years) * 12));
-    if (!months) return Math.max(0, Number(targetAssets) - Number(principal));
+    if (!months) return fundingGap(Number(targetAssets), Number(principal));
     const monthlyRate = Number(annualReturnRate) / 12;
     const grownPrincipal = Math.max(0, Number(principal) || 0) * (1 + monthlyRate) ** months;
     const contributionFactor = monthlyRate ? ((1 + monthlyRate) ** months - 1) / monthlyRate : months;
-    return Math.max(0, (Math.max(0, Number(targetAssets) || 0) - grownPrincipal) / contributionFactor);
+    return Math.max(0, fundingGap(Math.max(0, Number(targetAssets) || 0), grownPrincipal) / contributionFactor);
   }
   function calculateRetirementProjection(input) {
     const currentMonth = isYearMonth(input.currentMonth) ? input.currentMonth : "2026-01";
@@ -2526,7 +2576,7 @@
     const currentMonthlyExpense = expenseAtMonth(currentMonth);
     const monthAtAge = (age) => age === currentAge ? currentMonth : addYearsToYearMonth(birthMonth, age);
     const targetFor = (expense, monthlyIncome = otherMonthlyIncome) => {
-      const coverageRate = dividendYield + withdrawalRate, annualGap = Math.max(0, expense - monthlyIncome) * 12;
+      const coverageRate = dividendYield + withdrawalRate, annualGap = fundingGap(expense, monthlyIncome) * 12;
       return annualGap === 0 ? 0 : coverageRate > 0 ? annualGap / coverageRate : null;
     };
     function drawdown(age, openingAssets) {
@@ -2537,7 +2587,8 @@
       const monthlyExpense = expenseAtMonth(periodStart);
       const investmentReturn = openingAssets * priceGrowthRate * fraction;
       const annualDividend = openingAssets * dividendYield * fraction;
-      const annualWithdrawal = Math.max(0, (monthlyExpense - otherMonthlyIncome) * periodMonths - annualDividend);
+      const periodNeed = fundingGap(monthlyExpense, otherMonthlyIncome) * periodMonths;
+      const annualWithdrawal = fundingGap(periodNeed, annualDividend);
       const allowedWithdrawal = openingAssets * withdrawalRate * fraction;
       const fundedWithdrawal = Math.min(annualWithdrawal, allowedWithdrawal, Math.max(0, openingAssets + investmentReturn));
       const assets = Math.max(0, openingAssets + investmentReturn - fundedWithdrawal);
@@ -2557,7 +2608,7 @@
         annualWithdrawal,
         allowedWithdrawal,
         fundedWithdrawal,
-        shortfall: annualWithdrawal - fundedWithdrawal,
+        shortfall: fundingGap(annualWithdrawal, fundedWithdrawal, periodNeed),
         actualWithdrawalRate: openingAssets > 0 ? fundedWithdrawal / openingAssets : 0,
         targetAssets: null
       };
@@ -2567,7 +2618,7 @@
       const years = monthsBetweenYearMonths(currentMonth, month) / 12;
       let balance3 = futureValue({ principal: currentAssets, monthlyContribution, annualReturnRate, years });
       const required = targetFor(expenseAtMonth(month));
-      if (required == null || balance3 < required) return false;
+      if (required == null || fundingGap(required, balance3) > 0) return false;
       for (let age = candidateAge + 1; age <= lifeExpectancy; age++) {
         const period = drawdown(age, balance3);
         if (period.shortfall > 0) return false;
@@ -2599,7 +2650,7 @@
       const expense = expenseAtMonth(pointMonth);
       const required = targetFor(expense);
       const accumulationAssets = futureValue({ principal: currentAssets, monthlyContribution, annualReturnRate, years });
-      if (!automaticRetirementAge && achievedAge == null && required != null && accumulationAssets >= required) achievedAge = age;
+      if (!automaticRetirementAge && achievedAge == null && required != null && fundingGap(required, accumulationAssets) === 0) achievedAge = age;
       const periodStart = age === currentAge ? currentMonth : monthAtAge(age - 1);
       const periodMonths = monthsBetweenYearMonths(periodStart, pointMonth);
       if (age <= targetAge) series.push({ age, periodStart, periodMonths, year: Number(pointMonth.slice(0, 4)), month: pointMonth, phase: retirementAge != null && age === targetAge ? "retirement-start" : "accumulation", assets: accumulationAssets, openingAssets: null, investmentReturn: null, annualContribution: monthlyContribution * periodMonths, monthlyExpense: expense, annualWithdrawal: 0, fundedWithdrawal: 0, shortfall: 0, actualWithdrawalRate: 0, targetAssets: required });
@@ -2635,7 +2686,7 @@
       projectedAssets,
       requiredMonthlyContribution,
       achievedAge,
-      onTime: retirementAge != null && targetAssets != null && projectedAssets >= targetAssets,
+      onTime: retirementAge != null && targetAssets != null && fundingGap(targetAssets, projectedAssets) === 0,
       depletedAge,
       assetsAtLifeExpectancy: retirementAge == null ? null : balance2,
       lastsThroughLife: retirementAge != null && depletedAge == null,
@@ -2788,13 +2839,11 @@
     }
     const holdings = calculateHoldingGroups(transactions2, marketCaches2, asOfDate);
     const latestBySymbol = /* @__PURE__ */ new Map();
-    let latestMarketDate2 = null;
     for (const cache of marketCaches2) {
       let latest = null;
       for (const price of cache.prices || []) {
         if (price.date > asOfDate || !Number.isFinite(Number(price.close)) || Number(price.close) <= 0) continue;
         if (!latest || price.date > latest.date) latest = price;
-        if (!latestMarketDate2 || price.date > latestMarketDate2) latestMarketDate2 = price.date;
       }
       if (!latestBySymbol.has(cache.symbol)) latestBySymbol.set(cache.symbol, latest ? { ...latest, rawClose: latest.close, close: splitAdjustedPrice(latest, cache.splits, asOfDate) } : null);
     }
@@ -2802,6 +2851,10 @@
     const [year, month, day] = asOfDate.split("-").map(Number);
     const summary = summarizeDividends(receipts, transactions2, new Date(year, month - 1, day, 12), asOfDate);
     const portfolio = calculatePortfolioMetrics(holdings, (symbol) => latestBySymbol.get(symbol) || null, receipts);
+    let latestMarketDate2 = null;
+    for (const { last } of portfolio.holdings) {
+      if (last && (!latestMarketDate2 || last.date > latestMarketDate2)) latestMarketDate2 = last.date;
+    }
     const forecast = calculateProjectedAnnualDividends({ transactions: transactions2, marketCaches: marketCaches2, asOfDate, requiredThroughDate });
     return {
       holdings,
@@ -2852,7 +2905,11 @@
     const priceBackfill = !priceFrom || historyStart && historyStart < priceFrom, dividendBackfill = !cache.dividendCoverageFrom || dividendHistoryStart < cache.dividendCoverageFrom;
     const priceNeeded = force || priceBackfill || !priceThrough || priceThrough < target || Boolean(cache.syncErrors?.some((error) => error.startsWith("價格")));
     const dividendNeeded = force || dividendBackfill || !dividendThrough || dividendThrough < target || Boolean(cache.syncErrors?.some((error) => error.startsWith("股息")));
-    const priceStart = priceBackfill || !priceThrough ? historyStart : force ? dateMax(historyStart, shiftDate(target, -7)) : shiftDate(priceThrough, 1);
+    let priceStart = historyStart;
+    if (!priceBackfill && priceThrough) {
+      const nextDate = shiftDate(priceThrough, 1);
+      priceStart = force ? dateMax(historyStart, dateMin(nextDate, shiftDate(target, -7))) : nextDate;
+    }
     return { cache, historyStart, dividendHistoryStart, priceNeeded, dividendNeeded, priceStart: dateMin(priceStart, target), dividendStart: dividendHistoryStart };
   }
 
@@ -3054,7 +3111,7 @@
   }
 
   // js/domain/backup.js
-  var SAFE_ID = /^[A-Za-z0-9:_-]{1,100}$/;
+  var SAFE_ID = /^[A-Za-z0-9:._-]{1,100}$/;
   var BACKUP_BUDGET_BUCKETS = /* @__PURE__ */ new Set(["NEED", "WANT"]);
   var BACKUP_BUDGET_MODES = /* @__PURE__ */ new Set(["RECURRING", "REPLACEMENT"]);
   var BACKUP_BUDGET_FREQUENCIES = /* @__PURE__ */ new Set(["DAILY", "WEEKLY", "MONTHLY", "BIMONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL", "EVERY_N_MONTHS", "EVERY_N_YEARS"]);
@@ -3064,11 +3121,14 @@
   function isFiniteNumber(value) {
     return Number.isFinite(Number(value));
   }
+  function isSafeId(value) {
+    return (typeof value === "string" || Number.isSafeInteger(value)) && SAFE_ID.test(value);
+  }
   function assertRecordIds(records, label) {
     const ids = /* @__PURE__ */ new Set();
     records.forEach((record, index) => {
       if (!isPlainObject(record) || !String(record.id || "").trim()) throw Error(`${label}第 ${index + 1} 筆缺少 id`);
-      if (!SAFE_ID.test(record.id)) throw Error(`${label}第 ${index + 1} 筆的 id 格式不安全`);
+      if (!isSafeId(record.id)) throw Error(`${label}第 ${index + 1} 筆的 id 格式不安全`);
       if (ids.has(record.id)) throw Error(`${label}包含重複 id：${record.id}`);
       ids.add(record.id);
     });
@@ -3079,7 +3139,7 @@
     assertRecordIds(data.transactions, "交易紀錄");
     assertRecordIds(data.budgetPlans, "退休計畫");
     assertRecordIds(data.budgetItems, "退休預算");
-    if (data.settings.id != null && !SAFE_ID.test(data.settings.id)) throw Error("設定 id 格式不安全");
+    if (data.settings.id != null && !isSafeId(data.settings.id)) throw Error("設定 id 格式不安全");
     data.transactions.forEach((transaction, index) => {
       const prefix = `交易紀錄第 ${index + 1} 筆`;
       const invalid = validateTransactionFields(transaction, { acquisitionTypes });
@@ -3389,15 +3449,23 @@
   function transactionDone(transaction) {
     return new Promise((resolve, reject) => {
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error || Error("IndexedDB transaction aborted"));
     });
   }
   async function indexedTransaction(storeNames, mode, action) {
     const database = await openDb();
     const transaction = database.transaction(storeNames, mode);
-    const result = action(transaction);
-    await transactionDone(transaction);
+    const done = transactionDone(transaction);
+    let result;
+    try {
+      result = action(transaction);
+    } catch (error) {
+      transaction.abort();
+      await done.catch(() => {
+      });
+      throw error;
+    }
+    await done;
     return result;
   }
   async function readCollections(names2) {
@@ -3777,52 +3845,71 @@
   // js/domain/trend.js
   function calculateTrendHistory({ transactions: transactions2, marketCaches: marketCaches2, dateBasis, asOfDate }) {
     if (!transactions2.length) return [];
-    const cachesBySymbol = new Map(marketCaches2.map((cache) => [cache.symbol, cache]));
-    const first = [...transactions2].sort((a, b) => a.date.localeCompare(b.date))[0].date;
-    const symbols = [...new Set(transactions2.map((transaction) => transaction.symbol))];
-    const prices = Object.fromEntries(symbols.map((symbol) => [
-      symbol,
-      [...cachesBySymbol.get(symbol)?.prices || []].filter((price) => price.date >= first && Number.isFinite(Number(price.close)) && Number(price.close) > 0).sort((a, b) => a.date.localeCompare(b.date))
-    ]));
-    const dividends = calculateDividendReceipts({ transactions: transactions2, marketCaches: marketCaches2, dateBasis }).reduce((map, row) => {
-      map[row.basis] = (map[row.basis] || 0) + row.amount;
-      return map;
-    }, {});
-    const dates = [.../* @__PURE__ */ new Set([
-      ...transactions2.map((transaction) => transaction.date),
-      ...Object.values(prices).flat().map((price) => price.date),
-      ...Object.keys(dividends),
-      ...marketCaches2.filter((cache) => symbols.includes(cache.symbol)).flatMap((cache) => (cache.splits || []).map((event) => event.date))
-    ])].filter((date) => date >= first && date <= asOfDate).sort();
-    const firstDates = transactions2.reduce((map, transaction) => {
-      if (!map[transaction.symbol] || transaction.date < map[transaction.symbol]) {
-        map[transaction.symbol] = transaction.date;
+    const first = transactions2.reduce((date, row) => row.date < date ? row.date : date, transactions2[0].date);
+    if (first > asOfDate) return [];
+    const positions = /* @__PURE__ */ new Map();
+    const transactionsByDate = /* @__PURE__ */ new Map();
+    for (const row of transactions2) {
+      if (!positions.has(row.symbol)) {
+        positions.set(row.symbol, {
+          symbol: row.symbol,
+          firstDate: row.date,
+          quantity: 0,
+          cache: null,
+          prices: [],
+          cursor: 0,
+          close: null
+        });
       }
-      return map;
-    }, {});
-    const transactionsByDate = transactions2.reduce((map, transaction) => {
-      (map[transaction.date] ||= []).push(transaction);
-      return map;
-    }, {});
-    const cursor = Object.fromEntries(symbols.map((symbol) => [symbol, 0]));
-    const latest = Object.fromEntries(symbols.map((symbol) => [symbol, null]));
-    const quantities = Object.fromEntries(symbols.map((symbol) => [symbol, 0]));
-    const bookValues = Object.fromEntries(symbols.map((symbol) => [symbol, 0]));
-    let external = 0, reinvested = 0;
-    return dates.map((date, dateIndex) => {
-      for (const symbol of symbols) {
-        quantities[symbol] *= splitFactor(cachesBySymbol.get(symbol)?.splits, dates[dateIndex - 1] || first, date);
+      const position = positions.get(row.symbol);
+      if (row.date < position.firstDate) position.firstDate = row.date;
+      if (!transactionsByDate.has(row.date)) transactionsByDate.set(row.date, []);
+      transactionsByDate.get(row.date).push(row);
+    }
+    const dates = new Set(transactionsByDate.keys());
+    const caches = marketCaches2.filter((cache) => positions.has(cache.symbol));
+    const splitsByDate = /* @__PURE__ */ new Map();
+    for (const cache of caches) {
+      positions.get(cache.symbol).cache = cache;
+      for (const event of cache.splits || []) {
+        if (!splitsByDate.has(event.date)) splitsByDate.set(event.date, []);
+        splitsByDate.get(event.date).push({ ...event, symbol: cache.symbol });
+        dates.add(event.date);
       }
-      for (const symbol of symbols) {
-        while (cursor[symbol] < prices[symbol].length && prices[symbol][cursor[symbol]].date <= date) {
-          latest[symbol] = prices[symbol][cursor[symbol]++];
+    }
+    for (const position of positions.values()) {
+      for (const price of position.cache?.prices || []) {
+        const close = Number(price.close);
+        if (!(price.date >= first && price.date <= asOfDate) || !Number.isFinite(close) || close <= 0) continue;
+        position.prices.push(price);
+        dates.add(price.date);
+      }
+      position.prices.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    const dividends = /* @__PURE__ */ new Map();
+    for (const row of calculateDividendReceipts({ transactions: transactions2, marketCaches: caches, dateBasis })) {
+      dividends.set(row.basis, (dividends.get(row.basis) || 0) + row.amount);
+      dates.add(row.basis);
+    }
+    const bookValues = Object.fromEntries([...positions.keys()].map((symbol) => [symbol, 0]));
+    let cost2 = 0, external = 0, reinvested = 0;
+    const timeline = [...dates].filter((date) => date >= first && date <= asOfDate).sort();
+    return timeline.map((date, index) => {
+      const splits = splitsByDate.get(date) || [];
+      if (splits.length) {
+        for (const symbol of new Set(splits.map((event) => event.symbol))) {
+          const position = positions.get(symbol);
+          position.quantity *= splitFactor(position.cache.splits, timeline[index - 1] || first, date);
+          const previous = position.prices[position.cursor - 1];
+          if (previous) position.close = splitAdjustedPrice(previous, position.cache.splits, date);
         }
       }
       let dailyInvest = 0, dailyReinvest = 0;
-      const todayTransactions = transactionsByDate[date] || [];
-      for (const transaction of todayTransactions) {
+      const events = [];
+      for (const transaction of transactionsByDate.get(date) || []) {
+        const position = positions.get(transaction.symbol);
         const amount = calculateTransactionCost(transaction);
-        quantities[transaction.symbol] += Number(transaction.quantity);
+        position.quantity += Number(transaction.quantity);
         bookValues[transaction.symbol] += amount;
         if (["MANUAL_BUY", "RECURRING_INVESTMENT"].includes(transaction.acquisitionType)) {
           external += amount;
@@ -3832,35 +3919,43 @@
           reinvested += amount;
           dailyReinvest += amount;
         }
+        events.push({
+          type: transaction.acquisitionType,
+          label: ACQUISITIONS[transaction.acquisitionType],
+          symbol: transaction.symbol,
+          quantity: Number(transaction.quantity),
+          amount,
+          isNew: position.firstDate === date
+        });
       }
+      if (events.length) cost2 = Object.values(bookValues).reduce((sum, value) => sum + value, 0);
+      let market = 0;
       const missing = [];
-      const market = symbols.reduce((sum, symbol) => {
-        if (!quantities[symbol]) return sum;
-        if (latest[symbol]) return sum + quantities[symbol] * splitAdjustedPrice(latest[symbol], cachesBySymbol.get(symbol)?.splits, date);
-        missing.push(symbol);
-        return sum + bookValues[symbol];
-      }, 0);
-      const events = todayTransactions.map((transaction) => ({
-        type: transaction.acquisitionType,
-        label: ACQUISITIONS[transaction.acquisitionType],
-        symbol: transaction.symbol,
-        quantity: Number(transaction.quantity),
-        amount: calculateTransactionCost(transaction),
-        isNew: firstDates[transaction.symbol] === date
-      }));
+      for (const position of positions.values()) {
+        while (position.prices[position.cursor]?.date === date) {
+          position.close = Number(position.prices[position.cursor++].close);
+        }
+        if (!position.quantity) continue;
+        if (position.close !== null) {
+          market += position.quantity * position.close;
+        } else {
+          missing.push(position.symbol);
+          market += bookValues[position.symbol];
+        }
+      }
       return {
         date,
         market,
-        cost: Object.values(bookValues).reduce((sum, value) => sum + value, 0),
+        cost: cost2,
         external,
         reinvested,
         dailyInvest,
         dailyReinvest,
-        splits: marketCaches2.filter((cache) => symbols.includes(cache.symbol)).flatMap((cache) => (cache.splits || []).filter((event) => event.date === date).map((event) => ({ ...event, symbol: cache.symbol }))),
-        dividends: dividends[date] || 0,
+        splits,
+        dividends: dividends.get(date) || 0,
         missing,
         estimated: missing.length > 0,
-        transactions: todayTransactions.length,
+        transactions: events.length,
         events
       };
     });
@@ -4646,8 +4741,8 @@
     getMount: () => document.querySelector("#trendChartMount")
   });
   var holdingTrend = null;
-  var holdingTrendTrigger = null;
   var refreshHoldingTrend = null;
+  var holdingsNeedRefresh = false;
   var holdingsAscending = false;
   var dividendFilters = {};
   var budgetAnnualView = false;
@@ -4726,6 +4821,7 @@
   var accountStore = null;
   var accountMenuCleanup = null;
   var logoutInProgress = false;
+  var logoutWriteError = null;
   var projectionInvalid = false;
   var projectionControls = /* @__PURE__ */ new WeakMap();
   var accountSaveState = { state: "ready", error: null };
@@ -4840,10 +4936,10 @@
       scheduleMarketSyncCheck();
     }
   }
-  var transactionModalReturnId = null;
   var mobileNavigationCleanup = null;
+  var targetForMinute = memoizeLatest((minute, dates) => resolveMarketTargetDate(new Date(minute * 6e4), dates));
   function marketTargetDate(now = /* @__PURE__ */ new Date(), tradingDates = marketTradingDates) {
-    return resolveMarketTargetDate(now, tradingDates);
+    return targetForMinute(Math.floor(now.getTime() / 6e4), tradingDates);
   }
   function canonicaliseRoute() {
     page = pageFromHash(globalThis.location?.hash);
@@ -4979,9 +5075,23 @@
   function portfolioSnapshot() {
     return readPortfolioSnapshot(transactions, marketCaches, settings.dividendDateBasis, today(), marketTargetDate());
   }
+  var indexMarketCaches = memoizeLatest((caches) => new Map(caches.map((cache) => [cache.symbol, cache])));
   function cacheFor(symbol) {
-    return marketCaches.find((c) => c.symbol === symbol);
+    return indexMarketCaches(marketCaches).get(symbol);
   }
+  var transactionsBySymbol = memoizeLatest((records) => {
+    const groups = /* @__PURE__ */ new Map();
+    for (const row of records) {
+      let group = groups.get(row.symbol);
+      if (!group) {
+        group = { rows: [], firstDate: row.date };
+        groups.set(row.symbol, group);
+      }
+      group.rows.push(row);
+      if (row.date < group.firstDate) group.firstDate = row.date;
+    }
+    return groups;
+  });
   function marketCacheDisplayRows(summary = marketSyncSummary()) {
     const heldSymbols = new Set(summary.symbols);
     return [...marketCaches].map((cache) => {
@@ -4997,7 +5107,7 @@
     return portfolioSnapshot().latestMarketDate;
   }
   function earliestTransactionDate(symbol) {
-    return transactions.filter((row) => row.symbol === symbol).reduce((first, row) => !first || row.date < first ? row.date : first, null);
+    return transactionsBySymbol(transactions).get(symbol)?.firstDate ?? null;
   }
   function retryAvailable(cache, now = /* @__PURE__ */ new Date()) {
     return !cache?.retryAfter || new Date(cache.retryAfter) <= now;
@@ -5014,10 +5124,13 @@
     return Boolean(cache.syncErrors?.length) && retryAvailable(cache, now);
   }
   function marketSyncSummary(now = /* @__PURE__ */ new Date()) {
-    const symbols = [...new Set(transactions.map((row) => row.symbol))], target = marketTargetDate(now), waiting = isWaitingForTodayClose(now);
+    const symbols = [...transactionsBySymbol(transactions).keys()], target = marketTargetDate(now), waiting = isWaitingForTodayClose(now);
     const rows = symbols.map((symbol) => {
-      const cache = cacheFor(symbol), hasPrice = Boolean(lastMarketDate(cache)), priceReady = hasPrice && lastMarketDate(cache) >= target && Boolean(checkedThrough(cache, "price")) && checkedThrough(cache, "price") >= target, dividendReady = Boolean(checkedThrough(cache, "dividend")) && checkedThrough(cache, "dividend") >= target && splitCoverageComplete(cache, target);
-      return { symbol, cache, hasPrice, priceReady, dividendReady, errors: cache?.syncErrors || [] };
+      const cache = cacheFor(symbol);
+      const last = lastMarketDate(cache);
+      const priceReady = Boolean(last && last >= target && (cache.priceCheckedThrough || last) >= target);
+      const dividendReady = Boolean(cache?.dividendCheckedThrough >= target && splitCoverageComplete(cache, target));
+      return { symbol, cache, hasPrice: Boolean(last), priceReady, dividendReady, errors: cache?.syncErrors || [] };
     });
     const priceCount = rows.filter((row) => row.hasPrice).length, readyCount = rows.filter((row) => row.priceReady && row.dividendReady && !row.errors.length).length, errorCount = rows.filter((row) => row.errors.length).length;
     const state = marketSyncInProgress ? "SYNCING" : !symbols.length ? "EMPTY" : errorCount ? "PARTIAL" : readyCount === symbols.length ? waiting ? "WAITING_FOR_CLOSE" : "READY" : priceCount ? "STALE" : "PENDING";
@@ -5105,6 +5218,7 @@
   }
   function refreshMarketView() {
     if (holdingTrend) {
+      holdingsNeedRefresh = true;
       refreshHoldingTrend();
       return;
     }
@@ -5147,6 +5261,17 @@
     }
     render();
   }
+  function refreshSyncProgress() {
+    const status = document.querySelector(".market-as-of");
+    if (status) status.textContent = "市場資料：" + syncProgress;
+    const empty = document.querySelector(".market-empty-panel .market-empty");
+    if (empty) empty.textContent = syncProgress;
+    const button = document.querySelector("#marketSync");
+    if (button) {
+      button.setAttribute("aria-label", syncProgress);
+      button.querySelector("span").textContent = syncProgress;
+    }
+  }
   async function syncMarket(options = {}) {
     if (isCloudMode() && !cloudUser) return;
     if (dataMaintenance || marketTask.busy) return;
@@ -5163,12 +5288,11 @@
         marketSyncInProgress = true;
         await ensureMarketCalendar(task.signal);
         task.check();
-        const target = marketTargetDate(), allSymbols = [...new Set(transactions.map((row) => row.symbol))];
+        const target = marketTargetDate(), allSymbols = [...transactionsBySymbol(transactions).keys()];
         const symbols = automatic ? allSymbols.filter((symbol) => symbolNeedsMarketSync(symbol, target)) : allSymbols;
         if (!symbols.length) return;
         if (!automatic && marketSyncState().marketAutoSyncPausedUntil) await saveMarketSyncState({ marketAutoSyncPausedUntil: null });
         task.check();
-        let completed = 0;
         const failures = [];
         syncProgress = `市場資料更新中：0 / ${symbols.length}`;
         refreshMarketView();
@@ -5192,10 +5316,7 @@
           splitFailure = error.message;
         }
         task.check();
-        for (const symbol of symbols) {
-          task.check();
-          syncProgress = `市場資料更新中：${completed + 1} / ${symbols.length}（${symbol}）`;
-          refreshMarketView();
+        async function prepareMarketCache(symbol) {
           const plan = marketSyncPlan(symbol, target, !automatic), existing = plan.cache, attemptedAt = (/* @__PURE__ */ new Date()).toISOString();
           const [priceResult, dividendResult] = await Promise.allSettled([
             plan.priceNeeded ? fetchFinMindData("TaiwanStockPrice", symbol, plan.priceStart, target, { signal: task.signal }) : Promise.resolve(null),
@@ -5236,13 +5357,49 @@
           const retryCount = failedParts.length ? Number(existing.retryCount || 0) + 1 : 0;
           const onlyMissingTargetPrice = missingTargetPrice && failedParts.length === 1;
           const retryAfter = !failedParts.length ? null : onlyMissingTargetPrice ? missingPriceRetryAfter(target, retryCount) : new Date(Date.now() + Math.min(60, MARKET_RETRY_BASE_MINUTES * 2 ** Math.max(0, retryCount - 1)) * 6e4).toISOString();
-          const next = { ...existing, id: `finmind:${symbol}`, symbol, prices, dividends, splits, splitCheckedThrough, splitError, name: info.stock_name || existing.name || null, securityType: info.type || existing.securityType || null, source: "FINMIND", dividendSchemaVersion: plan.dividendNeeded && dividendResult.status === "fulfilled" ? DIVIDEND_CACHE_VERSION : existing.dividendSchemaVersion, priceCoverageFrom, priceCheckedThrough, dividendCoverageFrom, dividendCheckedThrough, lastAttemptAt: attemptedAt, lastSuccessAt: failedParts.length ? existing.lastSuccessAt || null : attemptedAt, syncedAt: failedParts.length ? existing.syncedAt || null : attemptedAt, syncStatus: failedParts.length ? prices.length ? "PARTIAL" : "ERROR" : "READY", syncErrors: failedParts, retryCount, retryAfter };
+          return {
+            ...existing,
+            id: `finmind:${symbol}`,
+            symbol,
+            prices,
+            dividends,
+            splits,
+            splitCheckedThrough,
+            splitError,
+            name: info.stock_name || existing.name || null,
+            securityType: info.type || existing.securityType || null,
+            source: "FINMIND",
+            dividendSchemaVersion: plan.dividendNeeded && dividendResult.status === "fulfilled" ? DIVIDEND_CACHE_VERSION : existing.dividendSchemaVersion,
+            priceCoverageFrom,
+            priceCheckedThrough,
+            dividendCoverageFrom,
+            dividendCheckedThrough,
+            lastAttemptAt: attemptedAt,
+            lastSuccessAt: failedParts.length ? existing.lastSuccessAt || null : attemptedAt,
+            syncedAt: failedParts.length ? existing.syncedAt || null : attemptedAt,
+            syncStatus: failedParts.length ? prices.length ? "PARTIAL" : "ERROR" : "READY",
+            syncErrors: failedParts,
+            retryCount,
+            retryAfter
+          };
+        }
+        const batchSize = 2;
+        for (let i = 0; i < symbols.length; i += batchSize) {
           task.check();
-          await marketCacheRepository.save(next);
+          const batch = symbols.slice(i, i + batchSize);
+          syncProgress = `市場資料更新中：${i + batch.length} / ${symbols.length}（${batch.join("、")}）`;
+          refreshSyncProgress();
+          const results = await Promise.allSettled(batch.map(prepareMarketCache));
           task.check();
-          marketCaches = [...marketCaches.filter((row) => row.symbol !== symbol), next];
-          if (failedParts.length) failures.push(`${symbol}（${failedParts.join("；")}）`);
-          completed++;
+          const failed = results.find((result) => result.status === "rejected");
+          if (failed) throw failed.reason;
+          const updates = results.map((result) => result.value);
+          await marketCacheRepository.saveMany(updates);
+          task.check();
+          marketCaches = [...marketCaches.filter((row) => !batch.includes(row.symbol)), ...updates];
+          for (const { symbol, syncErrors } of updates) {
+            if (syncErrors.length) failures.push(`${symbol}（${syncErrors.join("；")}）`);
+          }
         }
         task.check();
         await saveMarketSyncState({ marketAutoSyncPausedUntil: null, lastMarketSyncAttemptDate: today(), lastSuccessfulMarketSyncDate: failures.length ? marketSyncState().lastSuccessfulMarketSyncDate : today() });
@@ -5300,10 +5457,13 @@
   function projectionMonthlyContribution() {
     return normaliseProjectionSetting(settings.retirementMonthlyContribution, 0, 0, 1e7);
   }
+  function recordKey(id) {
+    return typeof id === "number" ? "#" + id : id;
+  }
   function budgetItemCard(item, index, total) {
     const annual = currentAnnualBudget(item);
     const cadence = item.calculationMode === "REPLACEMENT" ? `每 ${item.replacementCycleYears} 年汰換` : item.frequency === "EVERY_N_MONTHS" ? `每 ${item.intervalCount} 個月` : item.frequency === "EVERY_N_YEARS" ? `每 ${item.intervalCount} 年` : BUDGET_FREQUENCIES[item.frequency];
-    const safeId = escapeHtml(item.id);
+    const safeId = escapeHtml(recordKey(item.id));
     const itemName = escapeHtml(item.name);
     const inactive = item.isActive === false;
     const toggleLabel = inactive ? "啟用" : "停用";
@@ -5351,7 +5511,7 @@
     <div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">${budgetTargetHint(summary)}</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal ? "selected" : ""}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal ? "selected" : ""}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0, 5, 10, 15].map((rate) => `<button type="button" data-buffer-rate="${rate}" class="${bufferRate === rate ? "active" : ""}" aria-pressed="${bufferRate === rate}">${rate}%</button>`).join("")}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen ? "請先完成或取消項目編輯。" : "依各項支出的設定換算幣值，與退休試算共用。"}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen ? "disabled" : ""} /><span>%</span></div></div></div></details>`;
   }
   function budgetEditor() {
-    return renderBudgetEditor({ existing: budgetItems.find((item) => item.id === budgetEditId), draft: budgetDraft, asOfMonth: currentYearMonth() });
+    return renderBudgetEditor({ existing: budgetItems.find((item) => recordKey(item.id) === budgetEditId), draft: budgetDraft, asOfMonth: currentYearMonth() });
   }
   function budgetEmptyState() {
     const shortcut = (item, index) => `<button class="suggestion" type="button" data-budget-suggestion="${index}"><b>${item.name}</b><span aria-hidden="true">＋</span></button>`;
@@ -5619,6 +5779,7 @@
       transactionEditId = formDrafts.get("transactionForm").recordId;
       transactionModalOpen = true;
     }
+    disposeHoldingTrend(false);
     accountMenuCleanup?.();
     accountMenuCleanup = null;
     document.body?.classList.remove("mobile-nav-open");
@@ -5637,6 +5798,7 @@
     return accountSaveState.state === "saved" ? "已儲存" : "";
   }
   function updateAccountSaveState(next) {
+    if (logoutInProgress && next !== accountSaveState && next.error) logoutWriteError ??= next.error;
     accountSaveState = next;
     const status = document.querySelector("#accountSaveStatus");
     if (status) {
@@ -5687,8 +5849,9 @@
   }
   function splitDataNotice() {
     if (["stock-comparison", "settings", "budget"].includes(page) || !transactions.length) return "";
-    const symbols = [...new Set(transactions.map((row) => row.symbol))];
-    const missing = symbols.filter((symbol) => !splitCoverageComplete(cacheFor(symbol), marketTargetDate()));
+    const symbols = [...transactionsBySymbol(transactions).keys()];
+    const target = marketTargetDate();
+    const missing = symbols.filter((symbol) => !splitCoverageComplete(cacheFor(symbol), target));
     const hasEvents = symbols.some((symbol) => cacheFor(symbol)?.splits?.length);
     if (missing.length) return `<div class="split-warning" role="status"><b>分割資料尚未完整確認</b><p>${missing.map(escapeHtml).join("、")} 的股數、市值、損益、股息與退休試算暫供參考；請同步市場資料。已知分割仍會套用。</p></div>`;
     if (!hasEvents) return "";
@@ -6119,30 +6282,37 @@
   }
   function holdingTrendSummary(selected) {
     const stockSymbol = selected[0].symbol;
-    const currentRows = selected.filter((row) => row.date <= today());
+    const asOfDate = today();
+    const cache = cacheFor(stockSymbol);
+    const currentRows = selected.filter((row) => row.date <= asOfDate);
     const totalCost = currentRows.reduce((sum, row) => sum + cost(row), 0);
-    const quantity = currentRows.reduce((sum, row) => sum + adjustedTransactionQuantity(row), 0);
+    const quantity = currentRows.reduce((sum, row) => sum + splitAdjustedQuantity(row, cache?.splits, asOfDate), 0);
     const price = lastPrice(stockSymbol);
     const market = price ? quantity * Number(price.close) : totalCost;
     const result = market - totalCost;
     const returnClass = returnTone(price ? result : null);
-    return '<div class="holding-trend-summary"><div><span>取得成本</span><strong>' + fmt(totalCost) + "</strong></div><div><span>目前市值" + (!price ? "（成本估算）" : "") + "</span><strong>" + fmt(market) + '</strong></div><div class="holding-trend-return"><span>帳面損益</span><strong class="' + returnClass + '">' + (!price ? "資料不足" : fmtSignedMoney(result)) + '</strong><small class="' + returnClass + '">' + (price ? fmtReturnPercentDetail(totalCost ? result / totalCost * 100 : null) : "") + "</small></div></div>" + (price ? '<p class="holding-trend-as-of">最新報價：' + escapeHtml(price.date) + "</p>" : "") + (selected.some((row) => !splitCoverageComplete(cacheFor(row.symbol), marketTargetDate())) ? '<p class="holding-trend-warning" role="status">分割資料尚未完整確認，股數與損益暫供參考；請同步市場資料。</p>' : "");
+    return '<div class="holding-trend-summary"><div><span>取得成本</span><strong>' + fmt(totalCost) + "</strong></div><div><span>目前市值" + (!price ? "（成本估算）" : "") + "</span><strong>" + fmt(market) + '</strong></div><div class="holding-trend-return"><span>帳面損益</span><strong class="' + returnClass + '">' + (!price ? "資料不足" : fmtSignedMoney(result)) + '</strong><small class="' + returnClass + '">' + (price ? fmtReturnPercentDetail(totalCost ? result / totalCost * 100 : null) : "") + "</small></div></div>" + (price ? '<p class="holding-trend-as-of">最新報價：' + escapeHtml(price.date) + "</p>" : "") + (!splitCoverageComplete(cache, marketTargetDate()) ? '<p class="holding-trend-warning" role="status">分割資料尚未完整確認，股數與損益暫供參考；請同步市場資料。</p>' : "");
   }
-  function closeHoldingTrend() {
+  function disposeHoldingTrend(restoreFocus) {
     if (!holdingTrend) return;
+    holdingsNeedRefresh = false;
     holdingTrend.dispose();
     holdingTrend = null;
     refreshHoldingTrend = null;
-    clearDialogFocus({ restoreFocus: true });
+    clearDialogFocus({ restoreFocus });
     document.querySelector("#holdingTrendBackdrop")?.remove();
   }
+  function closeHoldingTrend() {
+    const refresh = holdingsNeedRefresh;
+    disposeHoldingTrend(true);
+    if (refresh && page === "transactions") render();
+  }
   function openHoldingTrend(trigger) {
-    closeHoldingTrend();
+    disposeHoldingTrend(false);
     const transactionId = trigger.dataset.trendTransaction;
     const symbol = trigger.dataset.trendSymbol;
-    const selected = transactions.filter((row) => transactionId ? row.id === transactionId : row.symbol === symbol);
+    const selected = transactionId ? transactions.filter((row) => recordKey(row.id) === transactionId) : transactionsBySymbol(transactions).get(symbol)?.rows || [];
     if (!selected.length) return;
-    holdingTrendTrigger = trigger;
     const stockSymbol = selected[0].symbol;
     const name = cacheFor(stockSymbol)?.name || "";
     const title = stockSymbol + (name ? " · " + name : "") + (transactionId ? " 單筆交易走勢" : " 持股走勢");
@@ -6178,28 +6348,33 @@
       onClose: closeHoldingTrend,
       initialFocus: "[data-close-holding-trend]",
       returnFocus: () => {
-        if (holdingTrendTrigger?.isConnected) holdingTrendTrigger.focus({ preventScroll: true });
+        const buttons = document.querySelectorAll("[data-trend-symbol], [data-trend-transaction]");
+        const target = trigger.isConnected ? trigger : [...buttons].find((button) => transactionId ? button.dataset.trendTransaction === transactionId : button.dataset.trendSymbol === symbol);
+        target?.focus({ preventScroll: true });
       }
     });
   }
   function emptyState() {
     return `<section class="empty"><div class="empty-icon" aria-hidden="true"></div><p class="eyebrow">從第一筆紀錄開始</p><h2>建立你的退休現金流地圖</h2><p>匯入 CSV 交易紀錄後，系統會在此瀏覽器計算持股、成本與退休進度。</p><div><button class="primary" id="emptyImport">匯入 CSV</button><a class="secondary download-link" href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></div><small>範例含 11 筆交易，支援自行買進、定期定額、股息再投入與配股</small></section>`;
   }
-  function adjustedTransactionQuantity(transaction) {
-    return splitAdjustedQuantity(transaction, cacheFor(transaction.symbol)?.splits, today());
-  }
   function transactionGroups() {
-    return [...new Set(transactions.map((t) => t.symbol))].sort().map((symbol) => {
-      const rows = transactions.filter((t) => t.symbol === symbol).sort((a, b) => b.date.localeCompare(a.date));
-      const quantity = rows.reduce((sum, t) => sum + adjustedTransactionQuantity(t), 0);
-      const totalCost = rows.filter((t) => t.date <= today()).reduce((sum, t) => sum + cost(t), 0);
-      return { symbol, rows, quantity, totalCost, averageCost: quantity ? totalCost / quantity : null };
+    const { metrics: metrics2, pricesBySymbol } = portfolioSnapshot();
+    const holdings = new Map(metrics2.holdings.map((holding) => [holding.symbol, holding]));
+    return [...transactionsBySymbol(transactions)].map(([symbol, { rows }]) => {
+      const holding = holdings.get(symbol);
+      return {
+        symbol,
+        rows,
+        quantity: holding?.qty ?? 0,
+        totalCost: holding?.acquisition ?? 0,
+        averageCost: holding?.avg ?? null,
+        latest: Object.hasOwn(pricesBySymbol, symbol) ? pricesBySymbol[symbol] : null
+      };
     });
   }
-  function transactionReturn(transaction) {
-    const latest = lastPrice(transaction.symbol);
+  function transactionReturn(transaction, latest = lastPrice(transaction.symbol), quantity = splitAdjustedQuantity(transaction, cacheFor(transaction.symbol)?.splits, today())) {
     if (!latest) return { amount: null, percent: null };
-    return calculateUnrealizedReturn({ quantity: adjustedTransactionQuantity(transaction), cost: cost(transaction), currentPrice: latest.close });
+    return calculateUnrealizedReturn({ quantity, cost: cost(transaction), currentPrice: latest.close });
   }
   function fmtReturnPercent(value) {
     if (value == null || !Number.isFinite(value)) return "—";
@@ -6209,7 +6384,7 @@
     return value == null || !Number.isFinite(value) ? "—" : `（${fmtReturnPercent(value)}）`;
   }
   function groupReturn(group) {
-    const latest = lastPrice(group.symbol);
+    const { latest } = group;
     if (!latest) return { amount: null, percent: null };
     return calculateUnrealizedReturn({ quantity: group.quantity, cost: group.totalCost, currentPrice: latest.close });
   }
@@ -6227,7 +6402,8 @@
     const cache = cacheFor(symbol);
     return cache?.name || cache?.stockName || "";
   }
-  function holdingsSummary(allocation = holdingAllocation(metrics())) {
+  var readHoldingAllocation = memoizeLatest(holdingAllocation);
+  function holdingsSummary(allocation = readHoldingAllocation(metrics())) {
     const { holdings, market, acquisition } = metrics();
     const { priced } = allocation;
     const complete = holdings.length > 0 && priced === holdings.length;
@@ -6255,13 +6431,15 @@
     <button type="button" class="secondary" id="aiImportGuide">請 AI 整理</button>
   </div>`;
   }
-  function transactionRow(t) {
-    const rowReturn = transactionReturn(t);
+  function transactionRows(rows, latest, splits, asOfDate) {
+    return [...rows].sort((a, b) => b.date.localeCompare(a.date)).map((row) => transactionRow(row, latest, splitAdjustedQuantity(row, splits, asOfDate))).join("");
+  }
+  function transactionRow(t, latest, adjusted) {
+    const rowReturn = transactionReturn(t, latest, adjusted);
     const returnClass = returnTone(rowReturn.amount);
     const acquisition = escapeHtml(ACQUISITIONS[t.acquisitionType] || "持股");
     const label = `${escapeHtml(t.symbol)} 的${acquisition}紀錄`;
-    const id = escapeHtml(t.id);
-    const adjusted = adjustedTransactionQuantity(t);
+    const id = escapeHtml(recordKey(t.id));
     return `<tr>
     <td>${escapeHtml(t.date)}</td>
     <td><span class="tag">${acquisition}</span></td>
@@ -6286,7 +6464,7 @@
   function holdingGroup(group, open, entry) {
     const symbol = escapeHtml(group.symbol);
     const name = holdingName(group.symbol);
-    const latest = lastPrice(group.symbol);
+    const { latest } = group;
     const unrealized = groupReturn(group);
     const change = returnTone(unrealized.amount);
     const adjusted = latest?.rawClose != null && Number(latest.rawClose) !== Number(latest.close);
@@ -6324,18 +6502,22 @@
     <div class="group-table-wrap">
       <table aria-label="${symbol} 交易紀錄">
         <thead><tr><th>日期</th><th>取得方式</th><th>股數</th><th>成交價</th><th>手續費</th><th>成本</th><th>未實現損益</th><th>操作</th></tr></thead>
-        <tbody>${group.rows.map(transactionRow).join("")}</tbody>
+        <tbody>${open ? transactionRows(group.rows, latest, cacheFor(group.symbol)?.splits, today()) : ""}</tbody>
       </table>
     </div>
   </details>`;
   }
+  function compareHoldings(a, b, allocation) {
+    const diff = (allocation.bySymbol.get(a)?.value ?? 0) - (allocation.bySymbol.get(b)?.value ?? 0);
+    return (holdingsAscending ? diff : -diff) || a.localeCompare(b);
+  }
+  function holdingsSortLabel(label) {
+    return label + "排序，目前由" + (holdingsAscending ? "小到大" : "大到小");
+  }
   function transactionsPage() {
-    const allocation = holdingAllocation(metrics());
+    const allocation = readHoldingAllocation(metrics());
     const sortLabel = allocation.priced ? "市值" : "成本";
-    const groups = transactionGroups().sort((a, b) => {
-      const diff = (allocation.bySymbol.get(a.symbol)?.value ?? 0) - (allocation.bySymbol.get(b.symbol)?.value ?? 0);
-      return (holdingsAscending ? diff : -diff) || a.symbol.localeCompare(b.symbol);
-    });
+    const groups = transactionGroups().sort((a, b) => compareHoldings(a.symbol, b.symbol, allocation));
     const expanded = new Set([...document.querySelectorAll(".transaction-group[open]")].map((el) => el.dataset.holding));
     const help = `<p class="transaction-import-help">可先請 AI 整理成標準 CSV，再匯入。${personalStorageLabel()}。
     <a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p>`;
@@ -6350,7 +6532,7 @@
         </div>
         <div class="holdings-columns">
           <span>標的</span><span>收盤／均價</span><span>股數／成本</span>
-          <button type="button" data-sort-holdings aria-label="${sortLabel}排序，目前由${holdingsAscending ? "小到大" : "大到小"}">${sortLabel}${allocation.available ? "<span>／占比</span>" : ""} ${holdingsAscending ? "↑" : "↓"}</button>
+          <button type="button" data-sort-holdings aria-label="${holdingsSortLabel(sortLabel)}">${sortLabel}${allocation.available ? "<span>／占比</span>" : ""} <b data-sort-arrow>${holdingsAscending ? "↑" : "↓"}</b></button>
           <span>未實現損益</span>
         </div>
         <div class="transaction-groups">${groups.map(
@@ -6370,7 +6552,7 @@
   }
   function transactionModal() {
     if (!transactionModalOpen) return "";
-    const transaction = transactions.find((row) => row.id === transactionEditId), isEditing = Boolean(transaction), selectedType = transaction?.acquisitionType || "MANUAL_BUY";
+    const transaction = transactions.find((row) => recordKey(row.id) === transactionEditId), isEditing = Boolean(transaction), selectedType = transaction?.acquisitionType || "MANUAL_BUY";
     return `<div class="modal-backdrop" id="transactionModalBackdrop"><section class="transaction-modal" role="dialog" aria-modal="true" aria-labelledby="transactionModalTitle"><div class="modal-header"><div><p class="eyebrow">${isEditing ? "編輯紀錄" : "手動新增"}</p><h2 id="transactionModalTitle">${isEditing ? "編輯交易紀錄" : "新增交易紀錄"}</h2></div><button class="modal-close" id="closeTransactionModal" aria-label="關閉">×</button></div><form id="transactionForm" novalidate><div class="form-error" id="transactionFormError" role="alert" tabindex="-1" hidden></div><div class="transaction-form-grid"><label>交易日期<input id="transactionDate" name="date" type="date" value="${escapeHtml(transaction?.date || today())}" required /></label><div class="transaction-field stock-combobox-field"><label for="transactionSymbol">股票代號或名稱</label><div class="stock-combobox"><input id="transactionSymbol" name="symbol" type="text" autocomplete="off" placeholder="例如：0050 或 元大台灣50" maxlength="30" value="${escapeHtml(transaction?.symbol || "")}" role="combobox" aria-autocomplete="list" aria-controls="transactionStockSuggestions" aria-expanded="false" aria-describedby="transactionStockHelp" required autofocus /><div class="stock-suggestions" id="transactionStockSuggestions" role="listbox" aria-label="符合的台灣股票" hidden></div></div><small id="transactionStockHelp" class="field-help">可輸入中文名稱或股票代號搜尋。</small></div><label>取得方式<select name="acquisitionType" id="transactionType">${Object.entries(ACQUISITIONS).map(([key, label]) => `<option value="${key}" ${key === selectedType ? "selected" : ""}>${label}</option>`).join("")}</select></label><label>股數<input id="transactionQuantity" name="quantity" type="number" min="1" step="1" placeholder="例如：1000" value="${transaction?.quantity ?? ""}" required /></label><label>成交價（元／股）<input name="price" id="transactionPrice" type="number" min="0" step="any" placeholder="例如：20.50" value="${transaction?.price ?? ""}" required /></label><label>手續費（元）<input id="transactionFee" name="fee" type="number" min="0" step="any" value="${transaction?.fee ?? 0}" required /></label></div><div class="transaction-cost-preview" role="status" aria-live="polite" aria-atomic="true"><div><span>預估總成本</span><strong id="transactionCostPreview">請填寫至少 1 股的股數與成交價</strong></div><small id="transactionCostFormula">股數 × 成交價 ＋ 手續費</small></div><div class="modal-actions"><button type="button" class="secondary" id="cancelTransaction">取消</button><button type="submit" class="primary" id="saveTransaction">${isEditing ? "儲存變更" : "儲存交易"}</button></div></form></section></div>`;
   }
   function aiImportPrompt() {
@@ -6741,7 +6923,7 @@ date,acquisition_type,symbol,quantity,price,fee
         <button type="button" id="marketInfo" aria-expanded="${expanded}" aria-controls="marketSchedule">同步說明</button>
       </div>
       <button type="button" id="marketSync" aria-label="${escapeHtml(syncProgress || "重新整理全部市場資料")}" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ""}>
-        ${navIcon("market-data")}${escapeHtml(syncProgress || "重新整理")}
+        ${navIcon("market-data")}<span>${escapeHtml(syncProgress || "重新整理")}</span>
       </button>
     </div>
     ${summary.errorCount ? `<p class="market-retry" role="status">${summary.rows.filter((row) => row.errors.length).map((row) => escapeHtml(row.symbol)).join("、")} 尚有資料待更新，已保留舊資料。</p>` : ""}
@@ -6855,7 +7037,7 @@ date,acquisition_type,symbol,quantity,price,fee
   function updateBudgetPreview() {
     const form = document.querySelector("#budgetItemForm");
     if (!form) return;
-    const item = budgetItemFromForm(form), existing = budgetItems.find((row) => row.id === budgetEditId), annual = currentAnnualBudget({ ...item, amountBaseMonth: budgetItemBaseMonthForSave(item, existing, currentYearMonth()) }), preview = document.querySelector("#budgetPreview");
+    const item = budgetItemFromForm(form), existing = budgetItems.find((row) => recordKey(row.id) === budgetEditId), annual = currentAnnualBudget({ ...item, amountBaseMonth: budgetItemBaseMonthForSave(item, existing, currentYearMonth()) }), preview = document.querySelector("#budgetPreview");
     if (preview) preview.textContent = `每年 ${fmt(annual)} · 每月 ${fmt(annual / 12)}`;
     const mode = item.calculationMode === "REPLACEMENT", frequencyField = document.querySelector("#budgetFrequencyField"), intervalField = document.querySelector("#budgetIntervalField"), recurringFields = document.querySelector("#budgetRecurringFields"), replacementFields = document.querySelector("#budgetReplacementFields"), customMonths = item.frequency === "EVERY_N_MONTHS", customYears = item.frequency === "EVERY_N_YEARS";
     if (frequencyField) frequencyField.hidden = mode;
@@ -6881,7 +7063,7 @@ date,acquisition_type,symbol,quantity,price,fee
       return;
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const existing = budgetItems.find((row) => row.id === budgetEditId);
+    const existing = budgetItems.find((row) => recordKey(row.id) === budgetEditId);
     const sortOrder = existing?.bucket === item.bucket ? existing.sortOrder : budgetItems.filter((row) => row.bucket === item.bucket).length;
     const record = {
       ...existing,
@@ -7002,14 +7184,14 @@ date,acquisition_type,symbol,quantity,price,fee
     openBudgetEditor({ bucket: "NEED", category: suggestion.category, name: suggestion.name, calculationMode: suggestion.category === "REPLACEMENT" ? "REPLACEMENT" : "RECURRING", occurrenceAmount: "", frequency: suggestion.frequency || "ANNUAL", intervalCount: "1", replacementCycleYears: "4", amountBaseMonth: currentYearMonth(), note: "" });
   }
   async function deleteBudgetItem(id) {
-    const item = budgetItems.find((row) => row.id === id);
+    const item = budgetItems.find((row) => recordKey(row.id) === id);
     if (!item || !await confirmDestructive({
       title: `刪除「${item.name}」？`,
       description: "刪除後，這筆支出不再計入退休目標。",
       details: [`退休月現金流目標將減少 ${fmt(Math.max(0, budgetSummary().targetMonthly - calculateBudgetSummaryAt(budgetPlan(), budgetItems.filter((row) => row.id !== item.id), { inflationRate: Number(settings.retirementInflationRate) / 100, asOfMonth: currentYearMonth(), fallbackBaseMonth: currentYearMonth() }).targetMonthly))}。`, "刪除後可在 10 秒內復原。"],
       confirmLabel: "刪除項目"
     })) return;
-    await budgetItemRepository.remove(id);
+    await budgetItemRepository.remove(item.id);
     budgetUndoItem = item;
     clearTimeout(budgetUndoTimer);
     budgetUndoTimer = setTimeout(() => {
@@ -7032,7 +7214,7 @@ date,acquisition_type,symbol,quantity,price,fee
   }
   async function moveBudgetItem(id, direction, bucket) {
     const visible = orderedBudgetItems(budgetItems).filter((item) => item.bucket === bucket);
-    const currentIndex = visible.findIndex((item) => item.id === id), targetIndex = currentIndex + (direction === "up" ? -1 : 1);
+    const currentIndex = visible.findIndex((item) => recordKey(item.id) === id), targetIndex = currentIndex + (direction === "up" ? -1 : 1);
     if (currentIndex < 0 || targetIndex < 0 || targetIndex >= visible.length) return;
     const current = visible[currentIndex];
     [visible[currentIndex], visible[targetIndex]] = [visible[targetIndex], visible[currentIndex]];
@@ -7051,7 +7233,7 @@ date,acquisition_type,symbol,quantity,price,fee
     clearTimeout(transactionUndoTimer);
     transactionUndoTimer = setTimeout(() => {
       transactionUndoRows = [];
-      if (page === "transactions") render();
+      document.querySelector("#undoTransactionDelete")?.closest(".budget-undo")?.remove();
     }, 1e4);
   }
   function clearUndoHistory() {
@@ -7180,15 +7362,23 @@ date,acquisition_type,symbol,quantity,price,fee
     });
     updateBudgetPreview();
     document.querySelector("#cancelBudgetEdit")?.addEventListener("click", closeBudgetEditor);
-    document.querySelectorAll("[data-budget-edit]").forEach((button) => button.addEventListener("click", () => openBudgetEditor(null, button.dataset.budgetEdit)));
+    document.querySelectorAll("[data-budget-edit]").forEach((button) => {
+      button.addEventListener("click", () => openBudgetEditor(null, button.dataset.budgetEdit));
+    });
     document.querySelectorAll("[data-budget-toggle]").forEach((button) => button.addEventListener("click", uiAction(async () => {
-      const item = budgetItems.find((row) => row.id === button.dataset.budgetToggle);
+      const item = budgetItems.find((row) => recordKey(row.id) === button.dataset.budgetToggle);
       if (!item) return;
       await budgetItemRepository.save({ ...item, isActive: item.isActive === false, updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
       await load();
     })));
-    document.querySelectorAll("[data-budget-move]").forEach((button) => button.addEventListener("click", uiAction(() => moveBudgetItem(button.dataset.budgetId, button.dataset.budgetMove, button.dataset.budgetBucket))));
-    document.querySelectorAll("[data-budget-delete]").forEach((button) => button.addEventListener("click", uiAction(() => deleteBudgetItem(button.dataset.budgetDelete))));
+    document.querySelectorAll("[data-budget-move]").forEach((button) => button.addEventListener(
+      "click",
+      uiAction(() => moveBudgetItem(button.dataset.budgetId, button.dataset.budgetMove, button.dataset.budgetBucket))
+    ));
+    document.querySelectorAll("[data-budget-delete]").forEach((button) => button.addEventListener(
+      "click",
+      uiAction(() => deleteBudgetItem(button.dataset.budgetDelete))
+    ));
     document.querySelector("#undoBudgetDelete")?.addEventListener("click", uiAction(restoreBudgetItem));
   }
   function bindMobileNavigation() {
@@ -7412,19 +7602,59 @@ date,acquisition_type,symbol,quantity,price,fee
       void update();
     });
   }
+  function bindTransactionActions(scope) {
+    scope.querySelectorAll("[data-trend-symbol], [data-trend-transaction]").forEach((button) => {
+      button.addEventListener("click", () => openHoldingTrend(button));
+    });
+    scope.querySelectorAll("[data-edit-transaction]").forEach((button) => {
+      button.addEventListener("click", () => openTransactionModal(button.dataset.editTransaction));
+    });
+    scope.querySelectorAll(".delete").forEach((x) => x.onclick = uiAction(async () => {
+      const transaction = transactions.find((row) => recordKey(row.id) === x.dataset.id);
+      if (!transaction || !await confirmDestructive({ title: "刪除這筆交易紀錄？", description: "這筆交易會從持股成本與退休試算中移除。", details: ["刪除後可在 10 秒內復原。"], confirmLabel: "刪除交易" })) return;
+      await transactionRepository.remove(transaction.id);
+      stageTransactionsForUndo([transaction]);
+      await load();
+      toast("已刪除交易紀錄");
+    }));
+  }
+  function bindTransactionTables(panel) {
+    bindTransactionActions(panel);
+    const records = transactionsBySymbol(transactions);
+    const caches = indexMarketCaches(marketCaches);
+    const { pricesBySymbol } = portfolioSnapshot();
+    const asOfDate = today();
+    for (const group of panel.querySelectorAll("[data-holding]")) {
+      let populate = function() {
+        if (!group.open || !group.isConnected) return;
+        const symbol = group.dataset.holding;
+        const latest = Object.hasOwn(pricesBySymbol, symbol) ? pricesBySymbol[symbol] : null;
+        const body = group.querySelector("tbody");
+        body.innerHTML = transactionRows(records.get(symbol).rows, latest, caches.get(symbol)?.splits, asOfDate);
+        bindTransactionActions(body);
+        group.removeEventListener("toggle", populate);
+      };
+      if (group.open) continue;
+      group.addEventListener("toggle", populate);
+    }
+  }
   function bind() {
     const holdingsPanel = document.querySelector(".holding-allocation")?.closest(".transactions-page");
     if (holdingsPanel) {
       bindHoldingAllocation(holdingsPanel);
-      holdingsPanel.querySelector("[data-sort-holdings]").addEventListener("click", () => {
+      bindTransactionTables(holdingsPanel);
+      const sort = holdingsPanel.querySelector("[data-sort-holdings]");
+      const allocation = readHoldingAllocation(metrics());
+      sort.addEventListener("click", () => {
         holdingsAscending = !holdingsAscending;
-        render();
-        document.querySelector("[data-sort-holdings]")?.focus({ preventScroll: true });
+        const list = holdingsPanel.querySelector(".transaction-groups");
+        const groups = [...list.children].sort((a, b) => compareHoldings(a.dataset.holding, b.dataset.holding, allocation));
+        list.append(...groups);
+        sort.setAttribute("aria-label", holdingsSortLabel(allocation.priced ? "市值" : "成本"));
+        sort.querySelector("[data-sort-arrow]").textContent = holdingsAscending ? "↑" : "↓";
+        sort.focus({ preventScroll: true });
       });
     }
-    document.querySelectorAll("[data-trend-symbol], [data-trend-transaction]").forEach((button) => {
-      button.addEventListener("click", () => openHoldingTrend(button));
-    });
     if (page === "stock-comparison") comparisonPage.bind();
     if (page === "settings") bindSettingsTabs();
     document.querySelectorAll('select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"])').forEach((control) => {
@@ -7489,7 +7719,6 @@ date,acquisition_type,symbol,quantity,price,fee
     });
     document.querySelector("#copyAiImportPrompt")?.addEventListener("click", copyAiImportPrompt);
     document.querySelectorAll("[data-add-transaction]").forEach((button) => button.addEventListener("click", openTransactionModal));
-    document.querySelectorAll("[data-edit-transaction]").forEach((button) => button.addEventListener("click", () => openTransactionModal(button.dataset.editTransaction)));
     document.querySelector("#closeTransactionModal")?.addEventListener("click", closeTransactionModal);
     document.querySelector("#cancelTransaction")?.addEventListener("click", closeTransactionModal);
     document.querySelector("#transactionModalBackdrop")?.addEventListener("click", (event) => {
@@ -7506,29 +7735,16 @@ date,acquisition_type,symbol,quantity,price,fee
       stockSearch.bind();
       void stockSearch.ensureCatalog();
     }
+    const editedId = transactionEditId;
     const activeDialog = document.querySelector(transactionModalOpen ? '#transactionModalBackdrop [role="dialog"]' : '#aiImportBackdrop [role="dialog"]');
     bindDialogFocus(activeDialog, transactionModalOpen ? {
       onClose: closeTransactionModal,
       initialFocus: "#transactionSymbol",
-      returnFocus: () => {
-        if (page !== "transactions") return;
-        const trigger = transactionModalReturnId ? [...document.querySelectorAll("[data-edit-transaction]")].find((button) => button.dataset.editTransaction === transactionModalReturnId) : document.querySelector("[data-add-transaction]");
-        const group = trigger?.closest("details");
-        if (group) group.open = true;
-        (trigger || document.querySelector("[data-add-transaction]"))?.focus({ preventScroll: true });
-      }
+      returnFocus: () => focusTransactionTrigger(editedId)
     } : { onClose: closeAiGuide, initialFocus: "#copyAiImportPrompt", returnFocus: () => document.querySelector("#aiImportGuide")?.focus({ preventScroll: true }) });
-    document.querySelectorAll(".delete").forEach((x) => x.onclick = uiAction(async () => {
-      const transaction = transactions.find((row) => row.id === x.dataset.id);
-      if (!transaction || !await confirmDestructive({ title: "刪除這筆交易紀錄？", description: "這筆交易會從持股成本與退休試算中移除。", details: ["刪除後可在 10 秒內復原。"], confirmLabel: "刪除交易" })) return;
-      await transactionRepository.remove(transaction.id);
-      stageTransactionsForUndo([transaction]);
-      await load();
-      toast("已刪除交易紀錄");
-    }));
     document.querySelectorAll("[data-delete-group]").forEach((button) => button.addEventListener("click", uiAction(async () => {
       const symbol = button.dataset.deleteGroup;
-      const rows = transactions.filter((transaction) => transaction.symbol === symbol);
+      const rows = transactionsBySymbol(transactions).get(symbol)?.rows || [];
       const stockName = cacheFor(symbol)?.name?.trim();
       const stockLabel = stockName || symbol;
       const stockDetail = stockName ? `股票代號：${symbol}` : "";
@@ -7679,9 +7895,21 @@ date,acquisition_type,symbol,quantity,price,fee
       if (isCurrent()) reportOperationError(error, "無法匯入 CSV", () => isCurrent() && importCsv(file));
     }
   }
+  function focusTransactionTrigger(editedId) {
+    if (page !== "transactions" || transactionModalOpen) return;
+    const row = editedId && transactions.find((item) => recordKey(item.id) === editedId);
+    const group = row && [...document.querySelectorAll("[data-holding]")].find((el) => el.dataset.holding === row.symbol);
+    const focus = () => {
+      const trigger = group && [...group.querySelectorAll("[data-edit-transaction]")].find((button) => button.dataset.editTransaction === editedId);
+      (trigger || document.querySelector("[data-add-transaction]"))?.focus({ preventScroll: true });
+    };
+    if (group && !group.open) {
+      group.addEventListener("toggle", focus, { once: true });
+      group.open = true;
+    } else focus();
+  }
   function openTransactionModal(id = null) {
     transactionEditId = typeof id === "string" ? id : null;
-    transactionModalReturnId = transactionEditId;
     transactionModalOpen = true;
     render();
   }
@@ -7759,7 +7987,7 @@ date,acquisition_type,symbol,quantity,price,fee
       const messages = { date: ["請填寫有效的交易日期。", "transactionDate"], symbol: ["請從搜尋結果選擇股票，或輸入有效的股票代號。", "transactionSymbol"], acquisitionType: ["請選擇有效的取得方式。", "transactionType"], quantity: ["台股股數須為至少 1 股的整數。", "transactionQuantity"], price: ["成交價必須是大於 0 的有限數字。", "transactionPrice"], fee: ["手續費不得小於 0。", "transactionFee"] };
       return transactionFormError(...messages[invalid.field]);
     }
-    const existing = transactions.find((row) => row.id === transactionEditId), record = { id: existing?.id || uid(), date, symbol, quantity, price, fee, acquisitionType, importBatchId: existing?.importBatchId ?? null, importFileFingerprint: existing?.importFileFingerprint ?? null, sourceRowNumber: existing?.sourceRowNumber ?? null, createdAt: existing?.createdAt || (/* @__PURE__ */ new Date()).toISOString() };
+    const existing = transactions.find((row) => recordKey(row.id) === transactionEditId), record = { id: existing?.id || uid(), date, symbol, quantity, price, fee, acquisitionType, importBatchId: existing?.importBatchId ?? null, importFileFingerprint: existing?.importFileFingerprint ?? null, sourceRowNumber: existing?.sourceRowNumber ?? null, createdAt: existing?.createdAt || (/* @__PURE__ */ new Date()).toISOString() };
     await transactionRepository.save(record);
     formDrafts.discard("transactionForm");
     transactionEditId = null;
@@ -7943,6 +8171,7 @@ date,acquisition_type,symbol,quantity,price,fee
       if (saved.includes(false)) throw Object.assign(Error("設定尚未儲存，請重試後再登出"), { status: accountSaveState.error?.status });
       await settingsStore.whenIdle();
       await accountStore.whenIdle();
+      if (logoutWriteError) throw logoutWriteError;
       if (logoutButton) logoutButton.textContent = "正在登出…";
       await cloudRequest("/api/logout", { method: "POST", body: {}, accountId: cloudUser.id });
       overviewTrend.dispose();
@@ -7966,6 +8195,7 @@ date,acquisition_type,symbol,quantity,price,fee
       throw error;
     } finally {
       logoutInProgress = false;
+      logoutWriteError = null;
       if (logoutButton?.isConnected) logoutButton.textContent = "登出";
     }
   }

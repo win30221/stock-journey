@@ -5,58 +5,72 @@ import { calculateDividendReceipts } from './dividends.js';
 
 export function calculateTrendHistory({ transactions, marketCaches, dateBasis, asOfDate }) {
   if (!transactions.length) return [];
-  const cachesBySymbol = new Map(marketCaches.map(cache => [cache.symbol, cache]));
-  const first = [...transactions].sort((a, b) => a.date.localeCompare(b.date))[0].date;
-  const symbols = [...new Set(transactions.map(transaction => transaction.symbol))];
-  const prices = Object.fromEntries(symbols.map(symbol => [
-    symbol,
-    [...(cachesBySymbol.get(symbol)?.prices || [])]
-      .filter(price => price.date >= first && Number.isFinite(Number(price.close)) && Number(price.close) > 0)
-      .sort((a, b) => a.date.localeCompare(b.date)),
-  ]));
-  const dividends = calculateDividendReceipts({ transactions, marketCaches, dateBasis })
-    .reduce((map, row) => {
-      map[row.basis] = (map[row.basis] || 0) + row.amount;
-      return map;
-    }, {});
-  // Dividend data contains announced future payment dates. They are useful in the
-  // dividend view, but must never extend an asset-history chart beyond today.
-  const dates = [...new Set([
-    ...transactions.map(transaction => transaction.date),
-    ...Object.values(prices).flat().map(price => price.date),
-    ...Object.keys(dividends),
-    ...marketCaches.filter(cache => symbols.includes(cache.symbol)).flatMap(cache => (cache.splits || []).map(event => event.date)),
-  ])].filter(date => date >= first && date <= asOfDate).sort();
-  const firstDates = transactions.reduce((map, transaction) => {
-    if (!map[transaction.symbol] || transaction.date < map[transaction.symbol]) {
-      map[transaction.symbol] = transaction.date;
-    }
-    return map;
-  }, {});
-  const transactionsByDate = transactions.reduce((map, transaction) => {
-    (map[transaction.date] ||= []).push(transaction);
-    return map;
-  }, {});
-  const cursor = Object.fromEntries(symbols.map(symbol => [symbol, 0]));
-  const latest = Object.fromEntries(symbols.map(symbol => [symbol, null]));
-  const quantities = Object.fromEntries(symbols.map(symbol => [symbol, 0]));
-  const bookValues = Object.fromEntries(symbols.map(symbol => [symbol, 0]));
-  let external = 0, reinvested = 0;
+  const first = transactions.reduce((date, row) => row.date < date ? row.date : date, transactions[0].date);
+  if (first > asOfDate) return [];
 
-  return dates.map((date, dateIndex) => {
-    for (const symbol of symbols) {
-      quantities[symbol] *= splitFactor(cachesBySymbol.get(symbol)?.splits, dates[dateIndex - 1] || first, date);
+  // Preserve the original order of same-day purchases and of missing symbols.
+  const positions = new Map();
+  const transactionsByDate = new Map();
+  for (const row of transactions) {
+    if (!positions.has(row.symbol)) {
+      positions.set(row.symbol, {
+        symbol:row.symbol, firstDate:row.date, quantity:0, cache:null, prices:[], cursor:0, close:null,
+      });
     }
-    for (const symbol of symbols) {
-      while (cursor[symbol] < prices[symbol].length && prices[symbol][cursor[symbol]].date <= date) {
-        latest[symbol] = prices[symbol][cursor[symbol]++];
+    const position = positions.get(row.symbol);
+    if (row.date < position.firstDate) position.firstDate = row.date;
+    if (!transactionsByDate.has(row.date)) transactionsByDate.set(row.date, []);
+    transactionsByDate.get(row.date).push(row);
+  }
+
+  const dates = new Set(transactionsByDate.keys());
+  const caches = marketCaches.filter(cache => positions.has(cache.symbol));
+  const splitsByDate = new Map();
+  for (const cache of caches) {
+    positions.get(cache.symbol).cache = cache;
+    for (const event of cache.splits || []) {
+      if (!splitsByDate.has(event.date)) splitsByDate.set(event.date, []);
+      splitsByDate.get(event.date).push({ ...event, symbol:cache.symbol });
+      dates.add(event.date);
+    }
+  }
+  for (const position of positions.values()) {
+    for (const price of position.cache?.prices || []) {
+      const close = Number(price.close);
+      if (!(price.date >= first && price.date <= asOfDate) || !Number.isFinite(close) || close <= 0) continue;
+      position.prices.push(price);
+      dates.add(price.date);
+    }
+    position.prices.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const dividends = new Map();
+  for (const row of calculateDividendReceipts({ transactions, marketCaches:caches, dateBasis })) {
+    dividends.set(row.basis, (dividends.get(row.basis) || 0) + row.amount);
+    dates.add(row.basis);
+  }
+
+  const bookValues = Object.fromEntries([...positions.keys()].map(symbol => [symbol, 0]));
+  let cost = 0, external = 0, reinvested = 0;
+  // Announced future payments must not extend the history beyond today.
+  const timeline = [...dates].filter(date => date >= first && date <= asOfDate).sort();
+  return timeline.map((date, index) => {
+    const splits = splitsByDate.get(date) || [];
+    if (splits.length) {
+      // A split affects earlier shares and stale quotes, never same-day trades.
+      for (const symbol of new Set(splits.map(event => event.symbol))) {
+        const position = positions.get(symbol);
+        position.quantity *= splitFactor(position.cache.splits, timeline[index - 1] || first, date);
+        const previous = position.prices[position.cursor - 1];
+        if (previous) position.close = splitAdjustedPrice(previous, position.cache.splits, date);
       }
     }
+
     let dailyInvest = 0, dailyReinvest = 0;
-    const todayTransactions = transactionsByDate[date] || [];
-    for (const transaction of todayTransactions) {
+    const events = [];
+    for (const transaction of transactionsByDate.get(date) || []) {
+      const position = positions.get(transaction.symbol);
       const amount = calculateTransactionCost(transaction);
-      quantities[transaction.symbol] += Number(transaction.quantity);
+      position.quantity += Number(transaction.quantity);
       bookValues[transaction.symbol] += amount;
       if (['MANUAL_BUY', 'RECURRING_INVESTMENT'].includes(transaction.acquisitionType)) {
         external += amount;
@@ -66,29 +80,38 @@ export function calculateTrendHistory({ transactions, marketCaches, dateBasis, a
         reinvested += amount;
         dailyReinvest += amount;
       }
+      events.push({
+        type:transaction.acquisitionType,
+        label:ACQUISITIONS[transaction.acquisitionType],
+        symbol:transaction.symbol,
+        quantity:Number(transaction.quantity),
+        amount,
+        isNew:position.firstDate === date,
+      });
     }
+    if (events.length) cost = Object.values(bookValues).reduce((sum, value) => sum + value, 0);
+
+    let market = 0;
     const missing = [];
-    const market = symbols.reduce((sum, symbol) => {
-      if (!quantities[symbol]) return sum;
-      if (latest[symbol]) return sum + quantities[symbol] * splitAdjustedPrice(latest[symbol], cachesBySymbol.get(symbol)?.splits, date);
-      missing.push(symbol);
-      return sum + bookValues[symbol];
-    }, 0);
-    const events = todayTransactions.map(transaction => ({
-      type: transaction.acquisitionType,
-      label: ACQUISITIONS[transaction.acquisitionType],
-      symbol: transaction.symbol,
-      quantity: Number(transaction.quantity),
-      amount: calculateTransactionCost(transaction),
-      isNew: firstDates[transaction.symbol] === date,
-    }));
+    for (const position of positions.values()) {
+      while (position.prices[position.cursor]?.date === date) {
+        position.close = Number(position.prices[position.cursor++].close);
+      }
+      if (!position.quantity) continue;
+      if (position.close !== null) {
+        market += position.quantity * position.close;
+      } else {
+        missing.push(position.symbol);
+        market += bookValues[position.symbol];
+      }
+    }
     return {
-      date, market, cost: Object.values(bookValues).reduce((sum, value) => sum + value, 0), external, reinvested, dailyInvest, dailyReinvest,
-      splits:marketCaches.filter(cache => symbols.includes(cache.symbol)).flatMap(cache => (cache.splits || []).filter(event => event.date === date).map(event => ({...event, symbol:cache.symbol}))),
-      dividends: dividends[date] || 0,
+      date, market, cost, external, reinvested, dailyInvest, dailyReinvest,
+      splits,
+      dividends:dividends.get(date) || 0,
       missing,
-      estimated: missing.length > 0,
-      transactions: todayTransactions.length,
+      estimated:missing.length > 0,
+      transactions:events.length,
       events,
     };
   });

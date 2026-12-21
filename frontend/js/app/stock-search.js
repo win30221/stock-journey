@@ -1,5 +1,5 @@
 import { escapeHtml } from '../lib/format.js';
-import { mergeStockCatalogs, normaliseStockCatalog, resolveStockQuery, searchStockCatalog } from '../domain/stock-catalog.js';
+import { createStockCatalogIndex, mergeStockCatalogs, normaliseStockCatalog } from '../domain/stock-catalog.js';
 import { fetchFinMindData } from '../services/finmind.js';
 
 const STOCK_CATALOG_CACHE_KEY = 'stock-journey-stock-catalog-v1';
@@ -23,6 +23,7 @@ export function createStockSearch({
   fetchData = fetchFinMindData,
 } = {}) {
   let stockCatalog = [], stockCatalogStatus = 'idle', stockCatalogError = '';
+  let stockIndex = createStockCatalogIndex(stockCatalog);
   let stockCatalogRequest = null, activeStockSuggestion = -1;
 
   function knownStockCatalog() {
@@ -45,8 +46,9 @@ export function createStockSearch({
     } catch {}
   }
 
-  function setStockCatalog(rows, persist = true) {
-    stockCatalog = mergeStockCatalogs(rows, knownStockCatalog());
+  function setStockCatalog(rows, persist = true, known = knownStockCatalog()) {
+    stockCatalog = mergeStockCatalogs(rows, known);
+    stockIndex = createStockCatalogIndex(stockCatalog);
     if (persist && stockCatalog.length) saveStockCatalogCache(stockCatalog);
     return stockCatalog;
   }
@@ -75,7 +77,7 @@ export function createStockSearch({
     return stockCatalogRequest;
   }
 
-  function stockSuggestionRows(query) { return searchStockCatalog(stockCatalog, query, 8); }
+  function stockSuggestionRows(query) { return stockIndex.suggestions(query); }
   function stockTypeLabel(type) {
     return ({ twse:'上市', tpex:'上櫃', emerging:'興櫃' })[String(type || '').toLowerCase()] || type || '';
   }
@@ -192,7 +194,14 @@ export function createStockSearch({
       if (isTransactionModalOpen()) refreshStockCombobox();
       return result;
     },
-    refreshKnownCatalog() { stockCatalog = mergeStockCatalogs(stockCatalog, knownStockCatalog()); },
-    resolve(query) { return resolveStockQuery(stockCatalog, query); },
+    refreshKnownCatalog() {
+      const known = knownStockCatalog();
+      const changed = known.some(({ symbol, name, type }) => {
+        const current = stockIndex.resolve(symbol);
+        return current?.symbol !== symbol || current.name !== name || (type && current.type !== type);
+      });
+      if (changed) setStockCatalog(stockCatalog, false, known);
+    },
+    resolve(query) { return stockIndex.resolve(query); },
   };
 }

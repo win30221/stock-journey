@@ -66,13 +66,20 @@ export function futureValue({ principal = 0, monthlyContribution = 0, annualRetu
   return startingValue + contributionValue;
 }
 
+// Percent conversion and payout arithmetic can leave a few floating-point
+// units of error. Scale by the original obligation, even after subtracting dividends.
+function fundingGap(required, available, scale = required) {
+  const gap = Math.max(0, required - available);
+  return Number.isFinite(gap) && gap <= 4 * Number.EPSILON * Math.abs(scale) ? 0 : gap;
+}
+
 export function calculateRequiredMonthlyContribution({ targetAssets = 0, principal = 0, annualReturnRate = 0, years = 0 }) {
   const months = Math.max(0, Math.round(Number(years) * 12));
-  if (!months) return Math.max(0, Number(targetAssets) - Number(principal));
+  if (!months) return fundingGap(Number(targetAssets), Number(principal));
   const monthlyRate = Number(annualReturnRate) / 12;
   const grownPrincipal = Math.max(0, Number(principal) || 0) * (1 + monthlyRate) ** months;
   const contributionFactor = monthlyRate ? ((1 + monthlyRate) ** months - 1) / monthlyRate : months;
-  return Math.max(0, (Math.max(0, Number(targetAssets) || 0) - grownPrincipal) / contributionFactor);
+  return Math.max(0, fundingGap(Math.max(0, Number(targetAssets) || 0), grownPrincipal) / contributionFactor);
 }
 
 export function calculateRetirementProjection(input) {
@@ -104,7 +111,7 @@ export function calculateRetirementProjection(input) {
   const currentMonthlyExpense = expenseAtMonth(currentMonth);
   const monthAtAge = age => age === currentAge ? currentMonth : addYearsToYearMonth(birthMonth, age);
   const targetFor = (expense, monthlyIncome=otherMonthlyIncome) => {
-    const coverageRate=dividendYield + withdrawalRate, annualGap=Math.max(0, expense - monthlyIncome) * 12;
+    const coverageRate=dividendYield + withdrawalRate, annualGap=fundingGap(expense, monthlyIncome) * 12;
     return annualGap === 0 ? 0 : coverageRate > 0 ? annualGap / coverageRate : null;
   };
   function drawdown(age, openingAssets) {
@@ -115,13 +122,14 @@ export function calculateRetirementProjection(input) {
     const monthlyExpense = expenseAtMonth(periodStart);
     const investmentReturn = openingAssets * priceGrowthRate * fraction;
     const annualDividend = openingAssets * dividendYield * fraction;
-    const annualWithdrawal = Math.max(0, (monthlyExpense - otherMonthlyIncome) * periodMonths - annualDividend);
+    const periodNeed = fundingGap(monthlyExpense, otherMonthlyIncome) * periodMonths;
+    const annualWithdrawal = fundingGap(periodNeed, annualDividend);
     const allowedWithdrawal = openingAssets * withdrawalRate * fraction;
     const fundedWithdrawal = Math.min(annualWithdrawal, allowedWithdrawal, Math.max(0, openingAssets + investmentReturn));
     const assets = Math.max(0, openingAssets + investmentReturn - fundedWithdrawal);
     return { age, month, year:Number(month.slice(0, 4)), phase:'retirement', periodStart, periodMonths, assets,
       openingAssets, investmentReturn, monthlyExpense, annualDividend, annualContribution:0, annualWithdrawal,
-      allowedWithdrawal, fundedWithdrawal, shortfall:annualWithdrawal - fundedWithdrawal,
+      allowedWithdrawal, fundedWithdrawal, shortfall:fundingGap(annualWithdrawal, fundedWithdrawal, periodNeed),
       actualWithdrawalRate:openingAssets > 0 ? fundedWithdrawal / openingAssets : 0, targetAssets:null };
   }
   function canRetire(candidateAge) {
@@ -129,7 +137,7 @@ export function calculateRetirementProjection(input) {
     const years = monthsBetweenYearMonths(currentMonth, month) / 12;
     let balance = futureValue({ principal:currentAssets, monthlyContribution, annualReturnRate, years });
     const required = targetFor(expenseAtMonth(month));
-    if (required == null || balance < required) return false;
+    if (required == null || fundingGap(required, balance) > 0) return false;
     for (let age = candidateAge + 1; age <= lifeExpectancy; age++) {
       const period = drawdown(age, balance);
       if (period.shortfall > 0) return false;
@@ -156,7 +164,7 @@ export function calculateRetirementProjection(input) {
     const expense = expenseAtMonth(pointMonth);
     const required = targetFor(expense);
     const accumulationAssets = futureValue({ principal:currentAssets, monthlyContribution, annualReturnRate, years });
-    if (!automaticRetirementAge && achievedAge == null && required != null && accumulationAssets >= required) achievedAge = age;
+    if (!automaticRetirementAge && achievedAge == null && required != null && fundingGap(required, accumulationAssets) === 0) achievedAge = age;
     const periodStart = age === currentAge ? currentMonth : monthAtAge(age - 1);
     const periodMonths = monthsBetweenYearMonths(periodStart, pointMonth);
     if (age <= targetAge) series.push({ age, periodStart, periodMonths, year:Number(pointMonth.slice(0,4)), month:pointMonth, phase:retirementAge!=null&&age===targetAge?'retirement-start':'accumulation', assets:accumulationAssets, openingAssets:null, investmentReturn:null, annualContribution:monthlyContribution * periodMonths, monthlyExpense:expense, annualWithdrawal:0, fundedWithdrawal:0, shortfall:0, actualWithdrawalRate:0, targetAssets:required });
@@ -172,6 +180,6 @@ export function calculateRetirementProjection(input) {
     birthMonth, currentMonth, retirementMonth:retirementAge==null?null:retirementMonth, lifeExpectancyMonth, currentAge, targetAge:retirementAge, lifeExpectancy, yearsToTarget, currentAssets, currentMonthlyExpense, otherMonthlyIncome,
     monthlyContribution, annualReturnRate, inflationRate, withdrawalRate, dividendYield, priceGrowthRate, expenseAtTarget,
     incomeAtTarget, targetAssets, projectedAssets, requiredMonthlyContribution, achievedAge,
-    onTime:retirementAge!=null&&targetAssets!=null&&projectedAssets >= targetAssets, depletedAge, assetsAtLifeExpectancy:retirementAge==null?null:balance, lastsThroughLife:retirementAge!=null&&depletedAge==null, series,
+    onTime:retirementAge!=null&&targetAssets!=null&&fundingGap(targetAssets, projectedAssets)===0, depletedAge, assetsAtLifeExpectancy:retirementAge==null?null:balance, lastsThroughLife:retirementAge!=null&&depletedAge==null, series,
   };
 }

@@ -122,6 +122,45 @@ test('annual dividend forecast applies current holdings to the latest twelve mon
   assert.equal(forecast.annual,200);
 });
 
+test('leap-day forecast includes March 1 and reuses the current share count across payments', async () => {
+  const { calculateProjectedAnnualDividends } = await import('../frontend/js/domain/dividends.js');
+  let quantityReads = 0;
+  const forecast = calculateProjectedAnnualDividends({
+    asOfDate:'2024-02-29',
+    transactions:[{ symbol:'0050', date:'2023-01-02', get quantity() { quantityReads++; return 100; } }],
+    marketCaches:[{
+      symbol:'0050', splits:[{ date:'2023-06-01', ratio:2 }],
+      dividendCoverageFrom:'2023-02-28', dividendCheckedThrough:'2024-02-29', splitCheckedThrough:'2024-02-29',
+      dividends:[
+        { exDate:'2023-02-28', cash:9 }, { exDate:'2023-03-01', cash:2 },
+        { exDate:'2024-02-29', cash:3 }, { exDate:'2024-03-01', cash:9 },
+      ],
+    }],
+  });
+  assert.equal(forecast.start, '2023-02-28');
+  assert.equal(forecast.coverageComplete, true);
+  assert.deepEqual(forecast.rows.map(row => row.amount), [200, 600]);
+  assert.equal(forecast.annual, 800);
+  assert.equal(quantityReads, 1);
+});
+
+test('cash receipts only index relevant prices and preserve the source event order', async () => {
+  const { calculateDividendReceipts } = await import('../frontend/js/domain/dividends.js');
+  const unused = { get date() { assert.fail('irrelevant price history read'); } };
+  const rows = calculateDividendReceipts({
+    transactions:[{ symbol:'0050', date:'2026-01-02', quantity:100 }, { symbol:'2330', date:'2026-01-02', quantity:50 }],
+    marketCaches:[
+      { symbol:'0056', prices:[unused], dividends:[{ exDate:'2026-01-09', cash:2 }] },
+      { symbol:'2330', prices:[unused], dividends:[{ stockExDate:'2026-01-09', stock:1 }] },
+      { symbol:'0050', prices:[{ date:'2026-01-08' }, { date:'2026-01-02' }],
+        dividends:[{ exDate:'2026-01-09', cash:2 }, { exDate:'2026-01-08', cash:1 }] },
+    ],
+  });
+  assert.deepEqual(rows.map(row => [row.symbol, row.eligibleDate, row.amount]), [
+    ['0050', '2026-01-08', 200], ['0050', '2026-01-02', 100],
+  ]);
+});
+
 test('automatic retirement projection reports no age when assets cannot last to 100', async () => {
   const { calculateRetirementProjection } = await import('../frontend/js/domain/retirement.js');
   const projection=calculateRetirementProjection({

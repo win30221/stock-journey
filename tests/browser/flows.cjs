@@ -859,8 +859,8 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   }, {
     settings:[{...createDefaultSettings(), marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
     transactions:[
-      {id:'buy',symbol:'0050',quantity:1000,price:60,date:'2026-01-02',fee:10,acquisitionType:'MANUAL_BUY'},
-      {id:'second',symbol:'0056',quantity:500,price:40,date:'2026-03-02',fee:0,acquisitionType:'MANUAL_BUY'},
+      {id:42,symbol:'0050',quantity:1000,price:60,date:'2026-01-02',fee:10,acquisitionType:'MANUAL_BUY'},
+      {id:'42',symbol:'0056',quantity:500,price:40,date:'2026-03-02',fee:0,acquisitionType:'MANUAL_BUY'},
     ],
     marketCache:['0050','0056'].map((symbol, index) => ({
       id:symbol, symbol, prices:[{date:'2026-12-18',close:index ? 35 : 75}],
@@ -879,12 +879,17 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   assert.equal(await ring.locator('[data-slice]').count(), 2);
   assert.match(await legend.innerText(), /81.1%/);
   assert.equal(await group.locator('.group-weight').innerText(), '81.1%');
+  assert.equal(await page.locator('[data-holding] tbody tr').count(), 0);
   await legend.press('Enter');
   await page.locator('[data-allocation-symbol="0050"][aria-expanded="true"]').waitFor();
   assert.equal(await ring.locator('b').innerText(), '81.1%');
   assert.ok(await group.locator('summary').evaluate(el => el === document.activeElement));
   const sort = page.locator('[data-sort-holdings]');
+  const firstTrade = await group.locator('tbody tr').elementHandle();
+  assert.equal(await page.locator('[data-holding="0056"] tbody tr').count(), 0);
   await sort.click();
+  assert.ok(await firstTrade.evaluate(row => row.isConnected));
+  assert.match(await sort.getAttribute('aria-label'), /由小到大/);
   assert.equal(await page.locator('[data-holding]').first().getAttribute('data-holding'), '0056');
   assert.equal(await group.getAttribute('open'), '');
   await sort.click();
@@ -930,6 +935,21 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   assert.deepEqual(await totals.allTextContents(), ['100,000 元','86,010 元','+13,990 元']);
   assert.match(await legend.innerText(), /82.5%/);
   assert.equal(await group.locator('.group-weight').innerText(), '82.5%');
+  await row.locator('.delete').click();
+  await page.locator('[data-confirm-accept]').click();
+  await group.waitFor({state:'detached'});
+  await page.locator('#undoTransactionDelete').click();
+  await group.waitFor();
+  assert.equal(await group.locator('tbody tr').count(), 0);
+  await group.locator('summary').press('Enter');
+  await row.waitFor();
+  assert.equal(await row.locator('.return-value b').innerText(), '+16,490 元');
+  await row.locator('[data-edit-transaction]').click();
+  await page.locator('#transactionSymbol').fill('0056');
+  await page.locator('#saveTransaction').click();
+  const moved = page.locator('[data-holding="0056"][open] tbody tr').filter({hasText:'1,100'});
+  await moved.locator('[data-edit-transaction]:focus').waitFor();
+  assert.equal(await page.locator('[data-holding="0056"] tbody tr').count(), 2);
 });
 
 
@@ -991,6 +1011,37 @@ test('opening the local HTML restores and re-exports an older budget and confirm
   assert.equal(restored.settings.retirementInflationRate, 2);
   assert.equal(restored.budgetItems[0].planId, 'plan');
   assert.equal(restored.budgetItems[0].adjustForInflation, false);
+});
+
+test('a synchronous IndexedDB error rolls back every cleared collection during restore', async t => {
+  const page = await newPage(t);
+  await page.goto(origin+'/dist-local/#settings');
+  const before = await exportBackup(page);
+  assert.equal(before.budgetPlans.length, 1);
+  const replacement = {
+    ...before, budgetPlans:[{id:'new-plan'}],
+    transactions:[{id:'new-trade', date:'2026-04-01', symbol:'0050', acquisitionType:'MANUAL_BUY', quantity:10, price:100, fee:0}],
+  };
+  // Trigger a native DataError after the earlier stores and plan clear have been queued.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (this.name === 'budgetPlans' && value.id === 'new-plan') {
+        IDBObjectStore.prototype.put = put;
+        return put.call(this, {id:true});
+      }
+      return put.call(this, value, ...args);
+    };
+  });
+  await page.locator('#restore').setInputFiles({
+    name:'backup.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(replacement)),
+  });
+  await page.locator('[data-confirm-accept]').click();
+  assert.match(await page.locator('#operationError').innerText(), /無法還原備份.*IDBObjectStore/);
+  const after = await exportBackup(page);
+  assert.deepEqual(after.transactions, before.transactions);
+  assert.deepEqual(after.budgetPlans, before.budgetPlans);
+  assert.deepEqual(after.settings, before.settings);
 });
 
 test('cloud mode keeps a device cache clear and invalid projection input out of the account snapshot', async t => {
@@ -1722,4 +1773,31 @@ test('retirement scenario stays separate from pending plan saves, restores budge
   assert.equal(await expense.inputValue(), '22000');
   assert.equal(await plan.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('.projection-kpis').innerText(), baseline);
+});
+
+test('leaving a holding trend via browser navigation does not block the next market refresh', async t => {
+  const page = await newPage(t);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  await page.addInitScript(() => {
+    const save = (key, rows) => localStorage.setItem('srd-file-fallback:' + key, JSON.stringify(rows));
+    save('settings', [{id:'default', marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}]);
+    save('transactions', [{id:'buy',symbol:'0050',date:'2026-12-01',quantity:5,price:55,fee:0,acquisitionType:'MANUAL_BUY'}]);
+    save('marketCache', [{id:'finmind:0050',symbol:'0050',name:'測試',prices:[{date:'2026-12-17', close:60}]}]);
+  });
+  await page.route('https://api.finmindtrade.com/**', route => {
+    const dataset = new URL(route.request().url()).searchParams.get('dataset');
+    const data = dataset === 'TaiwanStockPrice' ? [{date:'2026-12-18', close:77}]
+      : dataset === 'TaiwanStockTradingDate' ? [{date:'2026-12-18'}] : [];
+    return route.fulfill({json:{status:200, data}});
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#transactions');
+  await page.locator('[data-holding] summary').click();
+  await page.locator('[data-trend-symbol]').click();
+  await page.locator('#holdingTrendTitle').waitFor();
+  await page.evaluate(() => { location.hash = '#market-data'; });
+  await page.locator('#holdingTrendBackdrop').waitFor({state:'detached'});
+  assert.equal(await page.locator('.market-quote strong').innerText(), '60 元');
+  await page.locator('#marketSync').click();
+  await page.locator('.market-quote strong').filter({hasText:'77 元'}).waitFor();
+  assert.match(await page.locator('.market-quote').innerText(), /2026-12-18/);
 });

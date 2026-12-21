@@ -79,6 +79,8 @@ export function createAutosave(write, { delay = 500, onError = () => {} } = {}) 
       pending = null;
       latestValue = {};
       latestOnSaved = undefined;
+      // A failed save belongs to the discarded data. Still wait for any running write.
+      queue = queue.then(() => true);
       await queue;
     },
   };

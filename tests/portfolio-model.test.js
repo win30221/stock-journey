@@ -46,6 +46,17 @@ test('missing market data retains the acquisition-cost estimate and incomplete d
   assert.deepEqual(snapshot.dividendForecast.incompleteSymbols, ['0050']);
 });
 
+test('a retained quote for a removed holding does not advance the portfolio date', async () => {
+  const { calculatePortfolioSnapshot } = await model;
+  const source = input();
+  const retained = { symbol:'0056', prices:[{date:'2026-09-07', close:30}] };
+  source.marketCaches.push(retained);
+  const snapshot = calculatePortfolioSnapshot(source);
+  assert.equal(snapshot.latestMarketDate, '2026-09-04');
+  assert.equal(snapshot.pricesBySymbol['0056'].close, 30);
+  assert.equal(calculatePortfolioSnapshot({...source, marketCaches:[retained]}).latestMarketDate, null);
+});
+
 test('explicit calendar dates give the same reporting month on servers in different timezones', () => {
   const source = `
     import { calculatePortfolioSnapshot } from './js/app/portfolio-model.js';

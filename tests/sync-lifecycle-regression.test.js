@@ -423,3 +423,67 @@ test('clearing data during split-list loading cancels it before any cache can be
   assert.deepEqual(await harness.read('marketCache'),[]);
   assert.equal(harness.writes.filter(write=>write.name==='marketCache').length,0);
 });
+
+test('sync limits concurrent symbols, batches writes and preserves partial results', async t => {
+  const gate = deferred();
+  t.after(() => gate.resolve());
+  const harness = await createHarness(t, { fetchData:async call => {
+    await gate.promise;
+    if (call.dataset === 'TaiwanStockDividend') return [];
+    if (call.symbol === '0056') throw Error('報價失敗');
+    return [{date:'2026-09-04', close:111}];
+  }});
+  const symbols = ['0050', '0056', '2330'];
+  await harness.seed(symbols.map(symbol => ({...transaction, id:symbol, symbol})),
+    symbols.map(symbol => ({id:'finmind:' + symbol, name:symbol, symbol, prices:[{date:'2026-09-03', close:99}]})));
+  const sync = harness.sync();
+  await nextTurn();
+  const requests = () => harness.calls.filter(call => call.symbol);
+  assert.deepEqual(requests().map(call => call.symbol), ['0050', '0050', '0056', '0056']);
+  assert.equal(harness.writes.length, 0);
+  gate.resolve();
+  await sync;
+  assert.equal(requests().length, 6);
+  const batches = harness.writes.filter(write => write.name === 'marketCache');
+  assert.deepEqual(batches.map(write => write.values.length), [2, 1]);
+  const saved = await harness.read('marketCache');
+  assert.deepEqual(saved.map(row => row.prices.at(-1).close), [111, 99, 111]);
+  assert.deepEqual(saved.map(row => row.syncStatus), ['READY', 'PARTIAL', 'READY']);
+  assert.equal(saved[1].dividendCheckedThrough, '2026-09-04');
+  assert.deepEqual(harness.errors, []);
+});
+
+test('cancelling a batch aborts every active request and never starts the next batch', async t => {
+  const gate = deferred();
+  t.after(() => gate.resolve([]));
+  const harness = await createHarness(t, { fetchData:() => gate.promise });
+  const symbols = ['0050', '0056', '2330'];
+  await harness.seed(symbols.map(symbol => ({...transaction, id:symbol, symbol})),
+    symbols.map(symbol => ({id:'finmind:' + symbol, name:symbol, symbol})));
+  const sync = harness.sync();
+  await nextTurn();
+  await harness.cancel();
+  await sync;
+  const requests = harness.calls.filter(call => call.symbol);
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every(call => call.signal.aborted && call.symbol !== '2330'));
+  assert.equal(harness.writes.length, 0);
+});
+
+test('malformed dividends preserve that snapshot without suppressing other quotes in a batch', async t => {
+  const harness = await createHarness(t, { fetchData:async call => {
+    if (call.dataset === 'TaiwanStockDividend') return call.symbol === '0056' ? [null] : [];
+    return [{date:'2026-09-04', close:123}];
+  }});
+  const symbols = ['0050', '0056'];
+  await harness.seed(symbols.map(symbol => ({...transaction, id:symbol, symbol})),
+    symbols.map(symbol => ({id:'finmind:' + symbol, name:symbol, symbol, dividends:[oldDividend]})));
+  await harness.sync();
+  const [good, partial] = await harness.read('marketCache');
+  assert.equal(good.syncStatus, 'READY');
+  assert.deepEqual(good.dividends, []);
+  assert.equal(partial.syncStatus, 'PARTIAL');
+  assert.equal(partial.prices[0].close, 123);
+  assert.deepEqual(partial.dividends, [oldDividend]);
+  assert.ok(partial.retryAfter);
+});
