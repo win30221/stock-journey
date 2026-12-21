@@ -33,7 +33,7 @@ test('modal content scrolls through its full height on desktop and mobile', () =
 test('transaction holdings show unrealized amount together with return percentage', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
 
-  assert.match(source, /<small>未實現損益<\/small>/);
+  assert.match(source, /<h3>未實現損益<\/h3>/);
   assert.match(source, /fmtSignedMoney\(unrealized\.amount\)/);
   assert.match(source, /fmtReturnPercentDetail\(unrealized\.percent\)/);
   assert.match(source, /fmtSignedMoney\(rowReturn\.amount\)/);
@@ -41,14 +41,11 @@ test('transaction holdings show unrealized amount together with return percentag
   assert.doesNotMatch(source, /<small>目前損益<\/small>/);
 });
 
-test('transaction summaries stay responsive without clipping the disclosure control', () => {
+test('holdings retain the cost basis, quote date and split conversion note', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
-  const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
-
-  assert.match(source, /class="group-metric group-cost"[\s\S]*?平均 \$\{fmtAverageCost\(group\.averageCost\)\}/);
-  assert.match(styles, /@container \(max-width: 900px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*4;[^}]*grid-row:\s*1;/);
-  assert.match(styles, /@container \(max-width: 590px\)[\s\S]*?\.group-count\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;/);
-  assert.doesNotMatch(styles, /\.transaction-group summary > span:nth-child\(3\).*display:\s*none/);
+  assert.match(source, /group-latest[\s\S]*?平均 \$\{fmtAverageCost\(group\.averageCost\)\}/);
+  assert.match(source, /group-cost[\s\S]*?fmt\(group\.totalCost\)/);
+  assert.match(source, /escapeHtml\(latest\.date\)[^\n]+分割換算/);
 });
 
 test('transaction table aligns financial values and keeps actions visible', () => {

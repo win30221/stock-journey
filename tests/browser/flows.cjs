@@ -661,6 +661,24 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   await group.waitFor();
   assert.deepEqual(await totals.allTextContents(), ['92,500 元','80,010 元','+12,490 元']);
   assert.equal(await page.locator('[data-holding="0056"] .return-amount').innerText(), '-2,500 元');
+  const ring = page.locator('.allocation-ring');
+  const legend = page.locator('[data-allocation-symbol="0050"]');
+  assert.equal(await ring.locator('[data-slice]').count(), 2);
+  assert.match(await legend.innerText(), /81.1%/);
+  assert.equal(await group.locator('.group-weight').innerText(), '81.1%');
+  await legend.press('Enter');
+  await page.locator('[data-allocation-symbol="0050"][aria-expanded="true"]').waitFor();
+  assert.equal(await ring.locator('b').innerText(), '81.1%');
+  assert.ok(await group.locator('summary').evaluate(el => el === document.activeElement));
+  const sort = page.locator('[data-sort-holdings]');
+  await sort.click();
+  assert.equal(await page.locator('[data-holding]').first().getAttribute('data-holding'), '0056');
+  assert.equal(await group.getAttribute('open'), '');
+  await sort.click();
+  assert.equal(await page.locator('[data-holding]').first().getAttribute('data-holding'), '0050');
+  await group.locator('summary').press('Enter');
+  await page.locator('[data-allocation-symbol="0050"][aria-expanded="false"]').waitFor();
+  assert.equal(await ring.locator('b').innerText(), '2 檔');
   await group.locator('summary').press('Enter');
   const row = group.locator('tbody tr');
   await row.waitFor();
@@ -673,9 +691,15 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
     assert.ok(await group.evaluate(el => {
       const table = el.querySelector('.group-table-wrap');
       const count = el.querySelector('.group-count').getBoundingClientRect();
+      const arrow = el.querySelector('.group-arrow').getBoundingClientRect();
+      const right = el.getBoundingClientRect().right;
       return document.documentElement.scrollWidth <= innerWidth && table.scrollWidth <= table.clientWidth + 1
-        && count.right <= el.getBoundingClientRect().right && count.width > 0;
+        && arrow.right <= right && arrow.width > 0 && count.right <= right && count.width > 0;
     }), 'holding and history must fit at '+width);
+    assert.equal(await group.locator('.group-count').innerText(), '1 筆');
+    assert.match(await group.locator('.group-latest').innerText(), /平均 60.01 元/);
+    assert.match(await group.locator('.group-quote').innerText(), /2026-12-18/);
+    assert.ok(await group.locator('.group-cost').isVisible());
     assert.equal(await row.locator('td:visible').count(), 8);
     const alignment = await row.locator('td[data-label="股數"]').evaluate(el => getComputedStyle(el).textAlign);
     assert.equal(alignment, width === 1360 ? 'right' : 'left');
@@ -691,6 +715,8 @@ test('holdings totals, responsive transaction history and edits stay in sync', a
   await page.locator('#transactionForm').waitFor({state:'detached'});
   assert.ok(await row.isVisible());
   assert.deepEqual(await totals.allTextContents(), ['100,000 元','86,010 元','+13,990 元']);
+  assert.match(await legend.innerText(), /82.5%/);
+  assert.equal(await group.locator('.group-weight').innerText(), '82.5%');
 });
 
 

@@ -1,3 +1,4 @@
+import { holdingAllocation, allocationPanel, bindHoldingAllocation } from '../components/holding-allocation.js';
 import { coverageLandscape } from '../components/coverage-landscape.js';
 import { createMarketBrowser } from './market-browser.js';
 import { projectionChart, bindProjectionChart, addProjectionMethodInfo } from '../components/projection-chart.js';
@@ -44,6 +45,7 @@ const overviewTrend = createAssetTrendChart({
   getMount:() => document.querySelector('#trendChartMount'),
 });
 let holdingTrend = null, holdingTrendTrigger = null, refreshHoldingTrend = null;
+let holdingsAscending = false;
 let budgetAnnualView = false, budgetListFilter = '';
 const collapsedBudgetGroups = new Map();
 let budgetEditId = null, budgetEditorOpen = false, budgetInflationSaving = false, budgetDraft = null, budgetReorderMode = false, budgetUndoItem = null, budgetUndoTimer = null, transactionEditId = null, transactionUndoRows = [], transactionUndoTimer = null, aiImportGuideOpen = false;
@@ -215,6 +217,7 @@ function resetPageEditors() {
   transactionModalOpen=false;
   aiImportGuideOpen=false;
   budgetReorderMode=false;
+  holdingsAscending=false;
   budgetAnnualView=false;
   budgetListFilter='';
   collapsedBudgetGroups.clear();
@@ -1009,7 +1012,7 @@ function header() {
   const subtitles = {
     budget: budgetItems.length ? '管理生活支出，掌握退休後每月需要多少。' : '先記下一筆日常支出，開始建立退休生活費目標。',
     'retirement-calculator': '結合持股、生活預算與投入計畫，推算退休時間。',
-    transactions: '管理交易紀錄，系統會自動計算持股與成本。',
+    transactions: '查看持股配置與交易紀錄。',
     'stock-comparison': '同一段時間，從同一個起點看表現。',
     settings: cloudUser ? '顯示方式與雲端帳號資料管理。' : '顯示方式與本機資料管理。',
   };
@@ -1539,31 +1542,31 @@ function returnTone(amount) {
   return amount > 0 ? 'positive' : 'negative';
 }
 
-function holdingsSummary() {
+function holdingName(symbol) {
+  const cache = cacheFor(symbol);
+  return cache?.name || cache?.stockName || '';
+}
+
+function holdingsSummary(allocation = holdingAllocation(metrics())) {
   const { holdings, market, acquisition } = metrics();
-  const priced = holdings.filter(item => item.last);
-  const complete = holdings.length > 0 && priced.length === holdings.length;
+  const { priced } = allocation;
+  const complete = holdings.length > 0 && priced === holdings.length;
   const gain = complete ? market - acquisition : null;
   const change = returnTone(gain);
-  const priceHint = !priced.length ? '待同步收盤價'
-    : complete ? '依各檔最新收盤價計算' : `${holdings.length - priced.length} 檔缺少報價，暫以成本估算`;
+  const priceHint = !priced ? '待同步收盤價'
+    : complete ? '依各檔最新收盤價計算' : `${holdings.length - priced} 檔缺少報價，暫以成本估算`;
   const gainHint = !complete ? '報價齊全後顯示' : acquisition > 0 ? fmtReturnPercent(gain / acquisition * 100) : '成本為零，無法計算報酬率';
-  return `<section class="blue-kpis holdings-summary" aria-label="持股摘要">
-    <article>
-      <h2>${navIcon('transactions')}${!complete && priced.length ? '估算持股市值' : '目前持股市值'}</h2>
-      <strong>${priced.length ? fmt(market) : '—'}</strong>
+  return `<section class="holdings-summary" aria-label="持股摘要">
+    <section class="panel holdings-balance">
+      <h2>${navIcon('transactions')}${!complete && priced ? '估算持股市值' : '目前持股市值'}</h2>
+      <strong>${priced ? money.format(market)+' <span>元</span>' : '—'}</strong>
       <small>${priceHint}</small>
-    </article>
-    <article>
-      <h2>${navIcon('budget')}累積成本</h2>
-      <strong>${fmt(acquisition)}</strong>
-      <small>含手續費與股息再投入</small>
-    </article>
-    <article>
-      <h2>${navIcon('stock-comparison')}未實現損益</h2>
-      <strong class="${change}">${fmtSignedMoney(gain)}</strong>
-      <small class="${change}">${gainHint}</small>
-    </article>
+      <div class="holdings-totals">
+        <div><h3>累積成本</h3><strong>${fmt(acquisition)}</strong><small>含手續費與再投入</small></div>
+        <div><h3>未實現損益</h3><strong class="${change}">${fmtSignedMoney(gain)}</strong><small class="${change}">${gainHint}</small></div>
+      </div>
+    </section>
+    ${allocationPanel(allocation, holdingName)}
   </section>`;
 }
 
@@ -1604,29 +1607,39 @@ function transactionRow(t) {
   </tr>`;
 }
 
-function holdingGroup(group, open) {
+function holdingGroup(group, open, entry) {
   const symbol = escapeHtml(group.symbol);
-  const name = cacheFor(group.symbol)?.name;
+  const name = holdingName(group.symbol);
   const latest = lastPrice(group.symbol);
-  const marketValue = latest ? group.quantity * Number(latest.close) : null;
   const unrealized = groupReturn(group);
   const change = returnTone(unrealized.amount);
   const adjusted = latest?.rawClose != null && Number(latest.rawClose) !== Number(latest.close);
-  return `<details class="transaction-group" data-holding="${symbol}" ${open ? 'open' : ''}>
+  const quote = latest ? `${escapeHtml(latest.date)} 收盤${adjusted ? ' · 分割換算' : ''}` : '等待價格資料';
+  const marketValue = entry && (latest || entry.weight != null) ? fmt(entry.value) : '—';
+  const weight = entry?.weight != null
+    ? `<small class="group-weight"><i aria-hidden="true"><i style="width:${entry.weight}%"></i></i>${entry.label}</small>` : '';
+  return `<details class="transaction-group allocation-${entry?.rank ?? 4}" data-holding="${symbol}" ${open ? 'open' : ''}>
     <summary>
-      <span class="group-symbol"><b>${symbol}</b>${name ? `<small>${escapeHtml(name)}</small>` : ''}</span>
-      <span class="group-metric group-quantity"><small>持有股數</small><b>${fmtShares(group.quantity)} 股</b></span>
-      <span class="group-metric group-cost"><small>累積成本</small><b>${fmt(group.totalCost)}</b><small>平均 ${fmtAverageCost(group.averageCost)}</small></span>
-      <span class="group-metric group-latest"><small>最新價格</small><b>${latest ? fmtPerShare(latest.close) : '—'}</b>
-        ${latest ? `<small>${escapeHtml(latest.date)}${adjusted ? ' · 分割換算' : ''}</small>` : ''}
+      <span class="group-symbol"><i class="allocation-dot" aria-hidden="true"></i><span><b>${symbol}</b><span class="group-count">${group.rows.length} 筆</span></span>${name ? `<small>${escapeHtml(name)}</small>` : ''}</span>
+      <span class="group-metric group-latest">
+        <b><span class="group-label">收盤 </span>${latest ? fmtPerShare(latest.close) : '待同步'}</b>
+        <small>平均 ${fmtAverageCost(group.averageCost)}</small>
       </span>
-      <span class="group-metric group-market-value"><small>持股市值</small><b>${marketValue == null ? '等待價格資料' : fmt(marketValue)}</b></span>
-      <span class="group-metric group-return"><small>未實現損益</small>
+      <span class="group-metric group-cost">
+        <b><span class="group-label">持有 </span>${fmtShares(group.quantity)} 股</b>
+        <small><span class="group-label">成本 </span>${fmt(group.totalCost)}</small>
+      </span>
+      <span class="group-metric group-market-value">
+        <b><span class="group-label">持股市值 </span>${entry?.estimated && entry.weight != null ? '估 ' : ''}${marketValue}</b>
+        ${weight}
+      </span>
+      <span class="group-metric group-return"><span class="group-label">未實現損益 </span>
         <b class="return-amount ${change}">${fmtSignedMoney(unrealized.amount)}</b>
         <small class="return-percent ${change}">${fmtReturnPercentDetail(unrealized.percent)}</small>
       </span>
-      <span class="group-count">${group.rows.length} 筆<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+      <span class="group-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
     </summary>
+    <p class="group-quote">${quote}${entry?.estimated && entry.weight != null ? ' · 市值與占比暫以成本估算' : ''}</p>
     <div class="group-actions">
       <h3>${symbol} 交易紀錄<span>共 ${money.format(group.rows.length)} 筆</span></h3>
       <button type="button" class="secondary" data-trend-symbol="${symbol}">查看持股走勢</button>
@@ -1643,20 +1656,32 @@ function holdingGroup(group, open) {
 }
 
 function transactionsPage() {
-  const groups = transactionGroups();
+  const allocation = holdingAllocation(metrics());
+  const sortLabel = allocation.priced ? '市值' : '成本';
+  const groups = transactionGroups().sort((a,b) => {
+    const diff = (allocation.bySymbol.get(a.symbol)?.value ?? 0) - (allocation.bySymbol.get(b.symbol)?.value ?? 0);
+    return (holdingsAscending ? diff : -diff) || a.symbol.localeCompare(b.symbol);
+  });
   const expanded = new Set([...document.querySelectorAll('.transaction-group[open]')].map(el => el.dataset.holding));
   const help = `<p class="transaction-import-help">可先請 AI 整理成標準 CSV，再匯入。${personalStorageLabel()}。
     <a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p>`;
   return `<div class="transactions-page">
     ${transactionUndoNotice()}
     ${contextualStepBanner('transactions')}
-    ${groups.length ? `${holdingsSummary()}
+    ${groups.length ? `${holdingsSummary(allocation)}
       <section class="panel transactions-panel" aria-labelledby="holdings-title">
         <div class="panel-title">
           <div><h2 id="holdings-title">持股明細</h2><p>${groups.length} 檔持股 · ${money.format(transactions.length)} 筆交易，展開查看紀錄</p></div>
           ${transactionActions(false)}
         </div>
-        <div class="transaction-groups">${groups.map(group => holdingGroup(group, expanded.has(group.symbol))).join('')}</div>
+        <div class="holdings-columns">
+          <span>標的</span><span>收盤／均價</span><span>股數／成本</span>
+          <button type="button" data-sort-holdings aria-label="${sortLabel}排序，目前由${holdingsAscending ? '小到大' : '大到小'}">${sortLabel}${allocation.available ? '<span>／占比</span>' : ''} ${holdingsAscending ? '↑' : '↓'}</button>
+          <span>未實現損益</span>
+        </div>
+        <div class="transaction-groups">${groups.map(group =>
+          holdingGroup(group, expanded.has(group.symbol), allocation.bySymbol.get(group.symbol))
+        ).join('')}</div>
         <p class="holdings-note">股數與損益已依已知分割調整，明細保留原始交易。反分割零股以等值股數估算，未計入零股現金結算。</p>
         ${help}
       </section>` : `
@@ -2542,6 +2567,15 @@ function bindOverviewBirthMonth() {
   form.addEventListener('submit',event=>{event.preventDefault();void update();});
 }
 function bind() {
+  const holdingsPanel = document.querySelector('.holding-allocation')?.closest('.transactions-page');
+  if (holdingsPanel) {
+    bindHoldingAllocation(holdingsPanel);
+    holdingsPanel.querySelector('[data-sort-holdings]').addEventListener('click', () => {
+      holdingsAscending = !holdingsAscending;
+      render();
+      document.querySelector('[data-sort-holdings]')?.focus({preventScroll:true});
+    });
+  }
   document.querySelectorAll('[data-trend-symbol], [data-trend-transaction]').forEach(button => {
     button.addEventListener('click', () => openHoldingTrend(button));
   });

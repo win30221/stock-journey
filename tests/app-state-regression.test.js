@@ -344,7 +344,9 @@ test('holdings summary distinguishes absent quotes, partial valuation and free s
 
   f.run("marketCaches = [{symbol:'0050',prices:[{date:'2024-04-03',close:70}],splits:[],dividends:[]}];");
   const partial = summary();
-  assert.match(partial, /9,005 元/);
+  assert.match(partial.replace(/<[^>]+>/g, ''), /9,005 元/);
+  assert.match(partial, /依估算市值占比/);
+  assert.match(partial, /估 22.3%/);
   assert.match(partial, /1 檔缺少報價/);
   assert.match(partial, /報價齊全後顯示/);
   assert.doesNotMatch(partial, /\+990 元/);

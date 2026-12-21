@@ -33,6 +33,10 @@ export function calculateHoldingGroups(transactionRows, marketCaches = [], asOfD
   }));
 }
 
+export function holdingMarketValue(holding) {
+  return holding.last ? holding.qty * Number(holding.last.close) : holding.acquisition;
+}
+
 export function calculatePortfolioMetrics(holdings, priceForSymbol, dividendRows) {
   const pricedHoldings = holdings.map(holding => ({ ...holding, last: priceForSymbol(holding.symbol) }));
   return {
@@ -40,7 +44,7 @@ export function calculatePortfolioMetrics(holdings, priceForSymbol, dividendRows
     external: pricedHoldings.reduce((total, holding) => total + holding.external, 0),
     acquisition: pricedHoldings.reduce((total, holding) => total + holding.acquisition, 0),
     reinvested: pricedHoldings.reduce((total, holding) => total + holding.reinvested, 0),
-    market: pricedHoldings.reduce((total, holding) => total + (holding.last ? holding.qty * Number(holding.last.close) : holding.acquisition), 0),
+    market: pricedHoldings.reduce((total, holding) => total + holdingMarketValue(holding), 0),
     dividends: dividendRows.reduce((total, row) => total + row.amount, 0),
   };
 }
