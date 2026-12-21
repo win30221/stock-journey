@@ -1,5 +1,26 @@
 import { fmt } from '../lib/format.js';
 
+function periodCashFlow(row, projection) {
+  if (row.phase !== 'retirement') return '';
+  const expense = row.monthlyExpense * row.periodMonths;
+  const income = Math.min(expense, projection.otherMonthlyIncome * row.periodMonths);
+  const dividend = Math.min(expense - income, row.annualDividend);
+  const parts = [
+    ['income', '其他收入', income],
+    ['dividend', '股息支應', dividend],
+    ['sale', '賣股提領', row.fundedWithdrawal],
+  ].filter(([, , amount], index) => index || amount > 0);
+  return `<section class="projection-flow">
+    <b>本期生活費 · ${fmt(expense)}</b>
+    <section class="projection-flow-track" aria-hidden="true">
+      ${parts.map(([key,,value]) => `<i class="${key}" style="width:${expense ? value / expense * 100 : 0}%"></i>`).join('')}
+    </section>
+    <section class="projection-flow-legend">
+      ${parts.map(([key,label,value]) => `<span><i class="${key}"></i>${label} ${fmt(value)}</span>`).join('')}
+    </section>
+  </section>`;
+}
+
 function projectionTooltip(row, projection) {
   if (!row) return '';
   const retired=row.phase==='retirement',starting=row.phase==='retirement-start',phase=retired?'退休生活':starting?'開始退休':'累積資產';
@@ -11,12 +32,27 @@ function projectionTooltip(row, projection) {
     : starting
       ? [['退休起點資產',fmt(row.assets)],['預估年股息',fmt(row.assets*projection.dividendYield)],['賣股提領上限',fmt(row.assets*projection.withdrawalRate)],['退休所需資產',row.targetAssets==null?'—':fmt(row.targetAssets)]]
       : [contribution,['預估月生活費',fmt(row.monthlyExpense)],['當年退休目標',fmt(row.targetAssets)]];
-  return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ''} </small><div>${values.map(([label,value])=>`<span>${label}<em>${value}</em></span>`).join('')}</div>`;
+  return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ''} </small>${periodCashFlow(row, projection)}<div>${values.map(([label,value])=>`<span>${label}<em>${value}</em></span>`).join('')}</div>`;
 }
 function projectionDataTable(projection) {
   return `<details class="chart-data-table"><summary>查看逐年試算明細</summary><div class="chart-data-scroll" tabindex="0" role="region" aria-label="逐年退休試算資料，可捲動"><table><caption>逐年推估，金額以新台幣計。</caption><thead><tr><th scope="col">年份／年齡</th><th scope="col">階段</th><th scope="col">預估資產</th><th scope="col">月生活費</th></tr></thead><tbody>${projection.series.map(row=>`<tr><th scope="row">${row.month}／${row.age} 歲${row.periodMonths ? `（${row.periodMonths} 個月）` : ''}</th><td>${row.phase==='retirement'?'退休生活':row.phase==='retirement-start'?'開始退休':'累積資產'}</td><td data-label="預估資產">${fmt(row.assets)}</td><td data-label="月生活費">${fmt(row.monthlyExpense)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
-export function projectionChart(projection) {
+function comparisonRows(projection, original) {
+  if (!original || original.birthMonth !== projection.birthMonth) return [];
+  return projection.series.some((row, i) => row.assets !== original.series[i].assets) ? original.series : [];
+}
+
+function milestones(projection) {
+  const { currentAge, targetAge, lifeExpectancy } = projection;
+  const ages = new Set([currentAge, targetAge, 65, 80, lifeExpectancy]);
+  return projection.series.map((row, index) => {
+    if (!ages.has(row.age)) return '';
+    const label = row.age === targetAge ? '退休' : !index ? '現在' : row.age === lifeExpectancy ? '終點' : row.year + ' 年';
+    return `<button type="button" data-projection-index="${index}"><span>${label}</span> ${row.age} 歲</button>`;
+  }).join('');
+}
+
+export function projectionChart(projection, original = null) {
   const found = projection.targetAge != null;
   const aria = `${projection.currentAge} 歲至 100 歲的資產推估，` +
     (found ? `預估最早可在 ${projection.targetAge} 歲退休` : '目前條件尚未找到可退休年齡');
@@ -24,7 +60,9 @@ export function projectionChart(projection) {
   return `<div class="projection-chart-head">
     <h2>退休前後資產變化</h2>
     <div class="projection-legend" aria-label="圖例">
-      <span><i></i>預估資產</span>
+      ${projection.targetAge !== projection.currentAge ? '<span><i></i>累積期</span>' : ''}
+      ${found ? '<span><i class="retired"></i>退休期</span>' : ''}
+      ${comparisonRows(projection, original).length ? '<span><i class="original"></i>原計畫</span>' : ''}
       ${hasTarget ? '<span><i class="target"></i>退休目標</span>' : ''}
       ${found ? '<span><i class="retirement"></i>開始退休</span>' : ''}
     </div>
@@ -33,6 +71,7 @@ export function projectionChart(projection) {
   <div class="projection-chart-stage" id="projectionRetirementChart" tabindex="0" aria-label="${aria}" aria-describedby="projectionHelp">
     <svg class="projection-chart-svg" aria-hidden="true"></svg>
   </div>
+  <div class="projection-milestones" role="group" aria-label="選擇里程碑">${milestones(projection)}</div>
   <div class="projection-year">
     <div class="projection-year-controls">
       <button type="button" class="secondary" data-year-step="-1" aria-label="上一年">‹</button>
@@ -49,16 +88,16 @@ function compact(value) {
 }
 
 // Use pixel coordinates so the labels and hit area stay legible at phone widths.
-function drawProjection(svg, rows, width) {
+function drawProjection(svg, rows, width, comparison) {
   const top = 38, bottom = 224, right = width - 12;
-  const maximum = Math.max(1, ...rows.map(row => Math.max(row.assets, row.targetAssets || 0)));
+  const maximum = Math.max(1, ...comparison.map(row => row.assets), ...rows.map(row => Math.max(row.assets, row.targetAssets || 0)));
   const left = Math.max(42, ...[1, .75, .5, .25].map(part => compact(maximum * part).length * 8 + 15));
   const step = (right - left) / Math.max(1, rows.length - 1);
   const x = index => left + index * step;
   const y = value => bottom - value / maximum * (bottom - top);
-  const path = key => rows.map((row, i) => {
+  const path = (key, series = rows) => series.map((row, i) => {
     if (row[key] == null) return '';
-    const command = rows[i - 1]?.[key] == null ? 'M' : 'L';
+    const command = series[i - 1]?.[key] == null ? 'M' : 'L';
     return `${command}${x(i).toFixed(1)},${y(row[key]).toFixed(1)}`;
   }).join(' ');
   const grid = [0, .25, .5, .75, 1].map(part => {
@@ -77,14 +116,24 @@ function drawProjection(svg, rows, width) {
   const retirement = start < 0 ? '' : `<line class="projection-retirement-line" x1="${x(start)}" x2="${x(start)}" y1="28" y2="${bottom}"/>
     <g class="projection-retirement-label" transform="translate(${labelX},14)">
       <rect x="-40" y="-13" width="80" height="26" rx="8"/>
-      <text text-anchor="middle" y="4">${rows[start].age} 歲退休</text>
+      <path d="M-33 7V-7q5-3 11 1v7q-6-4-11-1" stroke="var(--orange)" fill="var(--orange)"/>
+      <text x="7" text-anchor="middle" y="4">${rows[start].age} 歲退休</text>
     </g>
     <circle class="projection-retirement-dot" cx="${x(start)}" cy="${y(rows[start].assets)}" r="4"/>`;
   const assets = path('assets');
+  const boundary = start < 0 ? 1 : start / (rows.length - 1);
+  const previous = comparison.length ? `<path class="projection-original-line" d="${path('assets', comparison)}"/>` : '';
   svg.setAttribute('viewBox', `0 0 ${width} 260`);
   svg.innerHTML = `<g class="projection-grid">${grid}${ticks}</g>
+    <defs>
+      <linearGradient id="projectionPhases" gradientUnits="userSpaceOnUse" x1="${left}" x2="${right}" y1="0" y2="0">
+        <stop offset="${boundary}" stop-color="var(--blue)"/>
+        <stop offset="${boundary}" stop-color="var(--projection-teal)"/>
+      </linearGradient>
+    </defs>
     <path class="projection-area" d="${assets} L${right},${bottom} L${left},${bottom} Z"/>
     <path class="projection-target-line" d="${path('targetAssets')}"/>
+    ${previous}
     <path class="projection-asset-line" d="${assets}"/>
     ${retirement}
     <line class="projection-crosshair" y1="${top}" y2="${bottom}"/>
@@ -102,13 +151,16 @@ function drawProjection(svg, rows, width) {
   };
 }
 
-export function bindProjectionChart(projection, scope=document, selected=0) {
+export function bindProjectionChart(projection, scope=document, selected, original=null) {
   const stage = scope.querySelector('#projectionRetirementChart');
   if (!stage) return;
   const svg = stage.querySelector('svg');
   const tooltip = scope.querySelector('#projectionTooltip');
   const buttons = scope.querySelectorAll('[data-year-step]');
   const rows = projection.series;
+  const comparison = comparisonRows(projection, original);
+  const initial = projection.targetAge != null && projection.targetAge < 80 ? 80 - projection.currentAge : 0;
+  const stops = scope.querySelectorAll('[data-projection-index]');
   let chart, width, active;
   const choose = index => {
     const next = Math.min(rows.length - 1, Math.max(0, Number(index) || 0));
@@ -116,7 +168,8 @@ export function bindProjectionChart(projection, scope=document, selected=0) {
     active = next;
     stage.dataset.activeIndex = String(active);
     tooltip.innerHTML = projectionTooltip(rows[active], projection);
-    chart.mark(active);
+    chart?.mark(active);
+    stops.forEach(button => button.setAttribute('aria-pressed', Number(button.dataset.projectionIndex) === next));
     buttons.forEach(button => {
       const index = active + Number(button.dataset.yearStep);
       button.disabled = index < 0 || index >= rows.length;
@@ -125,13 +178,21 @@ export function bindProjectionChart(projection, scope=document, selected=0) {
   const resize = () => {
     if (width === svg.clientWidth || !svg.clientWidth) return;
     width = svg.clientWidth;
-    chart = drawProjection(svg, rows, width);
-    if (active == null) choose(selected);
+    chart = drawProjection(svg, rows, width, comparison);
+    if (active == null) choose(selected ?? initial);
     else chart.mark(active);
   };
   resize();
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(svg);
-  const point = event => choose(chart.indexAt(event.clientX - svg.getBoundingClientRect().left));
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(() => {
+      if (!svg.isConnected) observer.disconnect();
+      else resize();
+    });
+    observer.observe(svg);
+  }
+  const point = event => {
+    if (chart) choose(chart.indexAt(event.clientX - svg.getBoundingClientRect().left));
+  };
   stage.addEventListener('pointermove', point);
   stage.addEventListener('pointerdown', point);
   stage.addEventListener('keydown', event => {
@@ -140,6 +201,7 @@ export function bindProjectionChart(projection, scope=document, selected=0) {
     event.preventDefault();
     choose(keys[event.key]);
   });
+  stops.forEach(button => button.addEventListener('click', () => choose(button.dataset.projectionIndex)));
   buttons.forEach(button => button.addEventListener('click', () => choose(active + Number(button.dataset.yearStep))));
 }
 

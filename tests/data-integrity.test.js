@@ -167,3 +167,28 @@ test('market selection changes stock and month independently of the dashboard an
   assert.match(html, /2025-10-17/);
   assert.doesNotMatch(html, /2025-12-12/);
 });
+
+test('scenario monthly expenses preserve the real budget mix, price bases, inflation flags and plan', async () => {
+  const { withScenarioExpense } = await import('../frontend/js/domain/projection-input.js');
+  const { calculateRetirementProjection:project } = await import('../frontend/js/domain/retirement.js');
+  const input = {
+    currentMonth:'2026-12', birthMonth:'1992-02', autoRetirementAge:true, inflationRate:.02,
+    currentAssets:0, annualReturnRate:.06, monthlyContribution:18750, withdrawalRate:.04,
+    budgetPlan:{selectedTarget:'NEEDS_ONLY',bufferRateBps:1000},
+    budgetItems:[
+      {bucket:'NEED', occurrenceAmount:10000, frequency:'MONTHLY', amountBaseMonth:'2025-12'},
+      {bucket:'NEED', occurrenceAmount:120000, frequency:'ANNUAL', adjustForInflation:false},
+      {bucket:'WANT', occurrenceAmount:5000, frequency:'MONTHLY'},
+    ],
+  };
+  input.currentMonthlyExpense = project(input).currentMonthlyExpense;
+  const untouched = structuredClone(input);
+  assert.equal(withScenarioExpense(input, null), input);
+  const output = project(withScenarioExpense(input, 32680));
+  assert.ok(Math.abs(output.currentMonthlyExpense - 32680) < 1e-6);
+  const firstYear = (10200 * 1.02 ** (2/12) + 10000) * 32680 / 20200;
+  assert.ok(Math.abs(output.series[1].monthlyExpense - firstYear) < 1e-6);
+  assert.deepEqual(input, untouched);
+  const noBudget = { ...input, budgetItems:[], currentMonthlyExpense:0 };
+  assert.equal(project(withScenarioExpense(noBudget, 32680)).currentMonthlyExpense, 32680);
+});
