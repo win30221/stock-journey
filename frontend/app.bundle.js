@@ -613,24 +613,59 @@
   }
 
   // js/components/projection-chart.js
+  function periodCashFlow(row, projection) {
+    if (row.phase !== "retirement") return "";
+    const expense = row.monthlyExpense * row.periodMonths;
+    const income = Math.min(expense, projection.otherMonthlyIncome * row.periodMonths);
+    const dividend = Math.min(expense - income, row.annualDividend);
+    const parts = [
+      ["income", "其他收入", income],
+      ["dividend", "股息支應", dividend],
+      ["sale", "賣股提領", row.fundedWithdrawal]
+    ].filter(([, , amount], index) => index || amount > 0);
+    return `<section class="projection-flow">
+    <b>本期生活費 · ${fmt(expense)}</b>
+    <section class="projection-flow-track" aria-hidden="true">
+      ${parts.map(([key, , value]) => `<i class="${key}" style="width:${expense ? value / expense * 100 : 0}%"></i>`).join("")}
+    </section>
+    <section class="projection-flow-legend">
+      ${parts.map(([key, label, value]) => `<span><i class="${key}"></i>${label} ${fmt(value)}</span>`).join("")}
+    </section>
+  </section>`;
+  }
   function projectionTooltip(row, projection) {
     if (!row) return "";
     const retired = row.phase === "retirement", starting = row.phase === "retirement-start", phase = retired ? "退休生活" : starting ? "開始退休" : "累積資產";
     const contribution = row.periodMonths ? ["本期投入", fmt(row.annualContribution)] : ["預計每月投入", fmt(projection.monthlyContribution)];
     const values = retired ? [["本期預估股息", fmt(row.annualDividend)], ["賣股提領", fmt(row.fundedWithdrawal)], ["實際提領率", row.actualWithdrawalRate ? `${(row.actualWithdrawalRate * 100).toFixed(1)}%` : "0%"], ["未支應缺口", fmt(row.shortfall)]] : starting ? [["退休起點資產", fmt(row.assets)], ["預估年股息", fmt(row.assets * projection.dividendYield)], ["賣股提領上限", fmt(row.assets * projection.withdrawalRate)], ["退休所需資產", row.targetAssets == null ? "—" : fmt(row.targetAssets)]] : [contribution, ["預估月生活費", fmt(row.monthlyExpense)], ["當年退休目標", fmt(row.targetAssets)]];
-    return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ""} </small><div>${values.map(([label, value]) => `<span>${label}<em>${value}</em></span>`).join("")}</div>`;
+    return `<b>${row.year} 年 · ${row.age} 歲</b><strong>預估資產 ${fmt(row.assets)}</strong><small>${phase}${row.periodMonths ? ` · ${row.periodStart} 至 ${row.month}（${row.periodMonths} 個月）` : ""} </small>${periodCashFlow(row, projection)}<div>${values.map(([label, value]) => `<span>${label}<em>${value}</em></span>`).join("")}</div>`;
   }
   function projectionDataTable(projection) {
     return `<details class="chart-data-table"><summary>查看逐年試算明細</summary><div class="chart-data-scroll" tabindex="0" role="region" aria-label="逐年退休試算資料，可捲動"><table><caption>逐年推估，金額以新台幣計。</caption><thead><tr><th scope="col">年份／年齡</th><th scope="col">階段</th><th scope="col">預估資產</th><th scope="col">月生活費</th></tr></thead><tbody>${projection.series.map((row) => `<tr><th scope="row">${row.month}／${row.age} 歲${row.periodMonths ? `（${row.periodMonths} 個月）` : ""}</th><td>${row.phase === "retirement" ? "退休生活" : row.phase === "retirement-start" ? "開始退休" : "累積資產"}</td><td data-label="預估資產">${fmt(row.assets)}</td><td data-label="月生活費">${fmt(row.monthlyExpense)}</td></tr>`).join("")}</tbody></table></div></details>`;
   }
-  function projectionChart(projection) {
+  function comparisonRows(projection, original) {
+    if (!original || original.birthMonth !== projection.birthMonth) return [];
+    return projection.series.some((row, i) => row.assets !== original.series[i].assets) ? original.series : [];
+  }
+  function milestones(projection) {
+    const { currentAge, targetAge, lifeExpectancy } = projection;
+    const ages = /* @__PURE__ */ new Set([currentAge, targetAge, 65, 80, lifeExpectancy]);
+    return projection.series.map((row, index) => {
+      if (!ages.has(row.age)) return "";
+      const label = row.age === targetAge ? "退休" : !index ? "現在" : row.age === lifeExpectancy ? "終點" : row.year + " 年";
+      return `<button type="button" data-projection-index="${index}"><span>${label}</span> ${row.age} 歲</button>`;
+    }).join("");
+  }
+  function projectionChart(projection, original = null) {
     const found = projection.targetAge != null;
     const aria = `${projection.currentAge} 歲至 100 歲的資產推估，` + (found ? `預估最早可在 ${projection.targetAge} 歲退休` : "目前條件尚未找到可退休年齡");
     const hasTarget = projection.series.some((row, i) => i > 0 && row.targetAssets != null);
     return `<div class="projection-chart-head">
     <h2>退休前後資產變化</h2>
     <div class="projection-legend" aria-label="圖例">
-      <span><i></i>預估資產</span>
+      ${projection.targetAge !== projection.currentAge ? "<span><i></i>累積期</span>" : ""}
+      ${found ? '<span><i class="retired"></i>退休期</span>' : ""}
+      ${comparisonRows(projection, original).length ? '<span><i class="original"></i>原計畫</span>' : ""}
       ${hasTarget ? '<span><i class="target"></i>退休目標</span>' : ""}
       ${found ? '<span><i class="retirement"></i>開始退休</span>' : ""}
     </div>
@@ -639,6 +674,7 @@
   <div class="projection-chart-stage" id="projectionRetirementChart" tabindex="0" aria-label="${aria}" aria-describedby="projectionHelp">
     <svg class="projection-chart-svg" aria-hidden="true"></svg>
   </div>
+  <div class="projection-milestones" role="group" aria-label="選擇里程碑">${milestones(projection)}</div>
   <div class="projection-year">
     <div class="projection-year-controls">
       <button type="button" class="secondary" data-year-step="-1" aria-label="上一年">‹</button>
@@ -652,16 +688,16 @@
     const [unit, suffix] = value >= 1e12 ? [1e12, "兆"] : value >= 1e8 ? [1e8, "億"] : value >= 1e4 ? [1e4, "萬"] : [1, ""];
     return (value / unit).toLocaleString("zh-TW", { maximumSignificantDigits: 3 }) + suffix;
   }
-  function drawProjection(svg, rows, width) {
+  function drawProjection(svg, rows, width, comparison) {
     const top = 38, bottom = 224, right = width - 12;
-    const maximum = Math.max(1, ...rows.map((row) => Math.max(row.assets, row.targetAssets || 0)));
+    const maximum = Math.max(1, ...comparison.map((row) => row.assets), ...rows.map((row) => Math.max(row.assets, row.targetAssets || 0)));
     const left = Math.max(42, ...[1, 0.75, 0.5, 0.25].map((part) => compact(maximum * part).length * 8 + 15));
     const step = (right - left) / Math.max(1, rows.length - 1);
     const x = (index) => left + index * step;
     const y = (value) => bottom - value / maximum * (bottom - top);
-    const path = (key) => rows.map((row, i) => {
+    const path = (key, series = rows) => series.map((row, i) => {
       if (row[key] == null) return "";
-      const command = rows[i - 1]?.[key] == null ? "M" : "L";
+      const command = series[i - 1]?.[key] == null ? "M" : "L";
       return `${command}${x(i).toFixed(1)},${y(row[key]).toFixed(1)}`;
     }).join(" ");
     const grid = [0, 0.25, 0.5, 0.75, 1].map((part) => {
@@ -680,14 +716,24 @@
     const retirement = start < 0 ? "" : `<line class="projection-retirement-line" x1="${x(start)}" x2="${x(start)}" y1="28" y2="${bottom}"/>
     <g class="projection-retirement-label" transform="translate(${labelX},14)">
       <rect x="-40" y="-13" width="80" height="26" rx="8"/>
-      <text text-anchor="middle" y="4">${rows[start].age} 歲退休</text>
+      <path d="M-33 7V-7q5-3 11 1v7q-6-4-11-1" stroke="var(--orange)" fill="var(--orange)"/>
+      <text x="7" text-anchor="middle" y="4">${rows[start].age} 歲退休</text>
     </g>
     <circle class="projection-retirement-dot" cx="${x(start)}" cy="${y(rows[start].assets)}" r="4"/>`;
     const assets = path("assets");
+    const boundary = start < 0 ? 1 : start / (rows.length - 1);
+    const previous = comparison.length ? `<path class="projection-original-line" d="${path("assets", comparison)}"/>` : "";
     svg.setAttribute("viewBox", `0 0 ${width} 260`);
     svg.innerHTML = `<g class="projection-grid">${grid}${ticks}</g>
+    <defs>
+      <linearGradient id="projectionPhases" gradientUnits="userSpaceOnUse" x1="${left}" x2="${right}" y1="0" y2="0">
+        <stop offset="${boundary}" stop-color="var(--blue)"/>
+        <stop offset="${boundary}" stop-color="var(--projection-teal)"/>
+      </linearGradient>
+    </defs>
     <path class="projection-area" d="${assets} L${right},${bottom} L${left},${bottom} Z"/>
     <path class="projection-target-line" d="${path("targetAssets")}"/>
+    ${previous}
     <path class="projection-asset-line" d="${assets}"/>
     ${retirement}
     <line class="projection-crosshair" y1="${top}" y2="${bottom}"/>
@@ -704,13 +750,16 @@
       }
     };
   }
-  function bindProjectionChart(projection, scope = document, selected = 0) {
+  function bindProjectionChart(projection, scope = document, selected, original = null) {
     const stage = scope.querySelector("#projectionRetirementChart");
     if (!stage) return;
     const svg = stage.querySelector("svg");
     const tooltip = scope.querySelector("#projectionTooltip");
     const buttons = scope.querySelectorAll("[data-year-step]");
     const rows = projection.series;
+    const comparison = comparisonRows(projection, original);
+    const initial = projection.targetAge != null && projection.targetAge < 80 ? 80 - projection.currentAge : 0;
+    const stops = scope.querySelectorAll("[data-projection-index]");
     let chart, width, active;
     const choose = (index) => {
       const next = Math.min(rows.length - 1, Math.max(0, Number(index) || 0));
@@ -718,7 +767,8 @@
       active = next;
       stage.dataset.activeIndex = String(active);
       tooltip.innerHTML = projectionTooltip(rows[active], projection);
-      chart.mark(active);
+      chart?.mark(active);
+      stops.forEach((button) => button.setAttribute("aria-pressed", Number(button.dataset.projectionIndex) === next));
       buttons.forEach((button) => {
         const index2 = active + Number(button.dataset.yearStep);
         button.disabled = index2 < 0 || index2 >= rows.length;
@@ -727,13 +777,21 @@
     const resize = () => {
       if (width === svg.clientWidth || !svg.clientWidth) return;
       width = svg.clientWidth;
-      chart = drawProjection(svg, rows, width);
-      if (active == null) choose(selected);
+      chart = drawProjection(svg, rows, width, comparison);
+      if (active == null) choose(selected ?? initial);
       else chart.mark(active);
     };
     resize();
-    if (typeof ResizeObserver !== "undefined") new ResizeObserver(resize).observe(svg);
-    const point = (event) => choose(chart.indexAt(event.clientX - svg.getBoundingClientRect().left));
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        if (!svg.isConnected) observer.disconnect();
+        else resize();
+      });
+      observer.observe(svg);
+    }
+    const point = (event) => {
+      if (chart) choose(chart.indexAt(event.clientX - svg.getBoundingClientRect().left));
+    };
     stage.addEventListener("pointermove", point);
     stage.addEventListener("pointerdown", point);
     stage.addEventListener("keydown", (event) => {
@@ -742,6 +800,7 @@
       event.preventDefault();
       choose(keys[event.key]);
     });
+    stops.forEach((button) => button.addEventListener("click", () => choose(button.dataset.projectionIndex)));
     buttons.forEach((button) => button.addEventListener("click", () => choose(active + Number(button.dataset.yearStep))));
   }
   function addProjectionMethodInfo(form) {
@@ -2404,9 +2463,110 @@
     };
   }
 
+  // js/components/projection-controls.js
+  var fields = ["birthMonth", "monthlyContribution", "otherMonthlyIncome", "annualReturnRate", "withdrawalRate", "monthlyExpense"];
+  function projectionControl(name, title, value, { max = 1e7, range = 6e4, step = 1e3, hint = "" } = {}) {
+    const rate = max <= 20;
+    const sync = name === "monthlyExpense" ? `
+    <span class="projection-sync" data-budget-sync>同步生活預算</span>
+    <button type="button" class="projection-link" data-restore-budget hidden>恢復同步</button>` : "";
+    return `<div class="projection-field">
+    <div class="projection-field-label"><label for="projection-${name}">${title}</label>${sync}</div>
+    <input id="projection-${name}" type="number" name="${name}" min="0" max="${max}" step="${step}"
+      inputmode="${rate ? "decimal" : "numeric"}" required value="${value}">
+    <input data-slider="${name}" type="range" aria-label="${title}滑桿" min="0" max="${range}"
+      step="${rate ? 0.01 : 1}" value="${value || 0}">
+    ${hint ? `<small>${hint}</small>` : ""}
+  </div>`;
+  }
+  function bindProjectionControls(form, onUpdate) {
+    const field = (name) => form.elements.namedItem(name);
+    const snapshot = () => Object.fromEntries(fields.map((name) => [name, field(name).value]));
+    const sliders = [...form.querySelectorAll("[data-slider]")];
+    const originalExpense = field("monthlyExpense").value;
+    const restoreBudget = form.querySelector("[data-restore-budget]");
+    const reset = form.querySelector("[data-reset-scenario]");
+    const modes = form.querySelectorAll("[data-projection-mode]");
+    const note = form.querySelector(".projection-mode-note");
+    let original = null;
+    let draft = null;
+    let custom = false;
+    function sync() {
+      for (const slider of sliders) {
+        const input = field(slider.dataset.slider);
+        const value = input.valueAsNumber;
+        if (!Number.isFinite(value) || value < 0 || value > Number(input.max)) continue;
+        if (value > Number(slider.max)) {
+          slider.max = Math.min(Number(input.max), Math.ceil(value / 1e4) * 1e4);
+        }
+        slider.value = value;
+        slider.style.setProperty("--progress", 100 * value / Number(slider.max) + "%");
+        slider.setAttribute("aria-valuetext", value.toLocaleString("zh-TW") + (Number(input.max) <= 20 ? "%" : " 元"));
+      }
+      modes.forEach((button) => button.setAttribute("aria-pressed", button.dataset.projectionMode === "trial" === !!original));
+      reset.hidden = !original;
+      restoreBudget.hidden = !custom;
+      form.querySelector("[data-budget-sync]").hidden = custom;
+      note.textContent = original ? "情境僅供比較，不會儲存" : "修改生活費會切換至情境試算";
+      form.classList.toggle("is-scenario", !!original);
+    }
+    function display(values) {
+      for (const name of fields) field(name).value = values[name];
+      sync();
+      onUpdate(false);
+    }
+    function switchMode(trial, discard = false) {
+      if (trial === !!original) return;
+      if (trial) {
+        original = snapshot();
+        custom = draft?.custom ?? false;
+        display(draft?.values ?? original);
+      } else {
+        draft = discard ? null : { values: snapshot(), custom };
+        const values = original;
+        original = null;
+        custom = false;
+        display(values);
+      }
+    }
+    modes.forEach((button) => button.addEventListener("click", () => switchMode(button.dataset.projectionMode === "trial")));
+    reset.addEventListener("click", () => switchMode(false, true));
+    restoreBudget.addEventListener("click", () => {
+      custom = false;
+      field("monthlyExpense").value = originalExpense;
+      sync();
+      onUpdate(false);
+    });
+    form.addEventListener("input", (event) => {
+      const name = event.target.dataset.slider || event.target.name;
+      if (!fields.includes(name)) return;
+      if (name === "monthlyExpense") {
+        if (!original) original = { ...snapshot(), monthlyExpense: originalExpense };
+        custom = true;
+      }
+      if (!original) draft = null;
+      if (event.target.dataset.slider) field(name).value = event.target.value;
+      sync();
+      onUpdate(!original);
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      onUpdate(!original);
+    });
+    sync();
+    return {
+      get original() {
+        return original;
+      },
+      get customExpense() {
+        return custom ? field("monthlyExpense").valueAsNumber : null;
+      }
+    };
+  }
+
   // js/domain/projection-input.js
-  function readProjectionInputs(fields, currentMonth) {
-    const birthMonth = String(fields.birthMonth || "");
+  function readProjectionInputs(fields2, currentMonth) {
+    const birthMonth = String(fields2.birthMonth || "");
     function number(value) {
       return value == null || String(value).trim() === "" ? NaN : Number(value);
     }
@@ -2414,10 +2574,10 @@
       birthMonth,
       currentAge: ageAtYearMonth(birthMonth, currentMonth),
       autoRetirementAge: true,
-      otherMonthlyIncome: number(fields.otherMonthlyIncome),
-      monthlyContribution: number(fields.monthlyContribution),
-      annualReturnRate: number(fields.annualReturnRate) / 100,
-      withdrawalRate: number(fields.withdrawalRate) / 100
+      otherMonthlyIncome: number(fields2.otherMonthlyIncome),
+      monthlyContribution: number(fields2.monthlyContribution),
+      annualReturnRate: number(fields2.annualReturnRate) / 100,
+      withdrawalRate: number(fields2.withdrawalRate) / 100
     };
   }
   function validateProjectionValues(values) {
@@ -2427,6 +2587,12 @@
     if (!(values.annualReturnRate >= 0 && values.annualReturnRate <= 0.2)) return { field: "annualReturnRate", message: "年化總報酬率請填寫 0% 到 20%。" };
     if (!(values.withdrawalRate >= 0 && values.withdrawalRate <= 0.1)) return { field: "withdrawalRate", message: "賣股提領率請填寫 0% 到 10%。" };
     return null;
+  }
+  function withScenarioExpense(input, expense) {
+    if (expense == null) return input;
+    const scale = input.currentMonthlyExpense > 0 ? expense / input.currentMonthlyExpense : 0;
+    const budgetItems2 = scale && input.budgetItems?.length ? input.budgetItems.map((item) => ({ ...item, occurrenceAmount: Number(item.occurrenceAmount) * scale })) : [];
+    return { ...input, budgetItems: budgetItems2, currentMonthlyExpense: expense, expenseBaseMonth: input.currentMonth };
   }
 
   // js/app/portfolio-model.js
@@ -3651,13 +3817,13 @@
       const maxMarket = Math.max(...rows.map((row) => row.market), 0), assetStep = milestoneStep(maxMarket), gainStep = gainMilestoneInterval2();
       let lastAsset = Math.floor(rows[0].market / assetStep) * assetStep, lastGain = Math.floor(Math.max(0, rows[0].market - rows[0].external) / gainStep) * gainStep;
       return rows.map((row, index) => {
-        const previous = rows[index - 1], marketChange = previous ? row.market - previous.market : null, marketChangeRate = previous && previous.market ? marketChange / previous.market * 100 : null, milestones = [];
+        const previous = rows[index - 1], marketChange = previous ? row.market - previous.market : null, marketChangeRate = previous && previous.market ? marketChange / previous.market * 100 : null, milestones2 = [];
         let assetLevel = index === 0 ? lastAsset : Math.floor(row.market / assetStep) * assetStep, gainLevel = Math.floor(Math.max(0, row.market - row.external) / gainStep) * gainStep;
-        if (assetLevel > 0 && (index === 0 || assetLevel > lastAsset)) milestones.push({ kind: "asset", value: assetLevel, label: `持股資產 ${compact2(assetLevel)}` });
-        if (gainLevel > 0 && (index === 0 || gainLevel > lastGain)) milestones.push({ kind: "gain", value: gainLevel, label: `累積成果 ${compact2(gainLevel)}` });
+        if (assetLevel > 0 && (index === 0 || assetLevel > lastAsset)) milestones2.push({ kind: "asset", value: assetLevel, label: `持股資產 ${compact2(assetLevel)}` });
+        if (gainLevel > 0 && (index === 0 || gainLevel > lastGain)) milestones2.push({ kind: "gain", value: gainLevel, label: `累積成果 ${compact2(gainLevel)}` });
         lastAsset = Math.max(lastAsset, assetLevel);
         lastGain = Math.max(lastGain, gainLevel);
-        return { ...row, marketChange, marketChangeRate, returnRate: showCost ? row.cost ? (row.market - row.cost) / row.cost * 100 : null : row.external ? (row.market - row.external) / row.external * 100 : null, milestones: showCost ? [] : milestones };
+        return { ...row, marketChange, marketChangeRate, returnRate: showCost ? row.cost ? (row.market - row.cost) / row.cost * 100 : null : row.external ? (row.market - row.external) / row.external * 100 : null, milestones: showCost ? [] : milestones2 };
       });
     }
     function trendSeries() {
@@ -3708,8 +3874,8 @@
     function trendMilestoneBanner(milestone) {
       return `<div class="trend-milestone-banner ${milestone.kind === "gain" ? "is-gain" : "is-asset"}"><span aria-hidden="true">◆</span><div><b>${milestone.kind === "gain" ? "累積成果里程碑" : "資產里程碑"}</b><small>${escapeHtml(milestone.label)}</small></div></div>`;
     }
-    function visibleTrendMilestones(milestones = []) {
-      return milestones.filter((milestone) => milestone.kind === "asset" ? getSettings().showTotalAsset : getSettings().showTotalReturn);
+    function visibleTrendMilestones(milestones2 = []) {
+      return milestones2.filter((milestone) => milestone.kind === "asset" ? getSettings().showTotalAsset : getSettings().showTotalReturn);
     }
     function trendEventTypeVisible(type) {
       const marker = TREND_EVENT_MARKER_SETTINGS.find((item) => item.type === type);
@@ -3718,16 +3884,16 @@
     function visibleTrendMarkerEvents(events = []) {
       return events.filter((event) => event.isNew && (getSettings().showNewStockMarker ?? true) || trendEventTypeVisible(event.type));
     }
-    function trendMilestoneSummary(milestones) {
-      const visible = visibleTrendMilestones(milestones);
+    function trendMilestoneSummary(milestones2) {
+      const visible = visibleTrendMilestones(milestones2);
       return visible.length ? `<div class="trend-milestones${visible.length === 1 ? " is-single" : ""}">${visible.map(trendMilestoneBanner).join("")}</div>` : "";
     }
     function trendReturnClass(value) {
       return value > 0 ? "positive" : value < 0 ? "negative" : "";
     }
     function chartTooltip(item) {
-      const comparison = trendState2.frequency === "day" ? "較前一交易日" : "較上月", milestones = item.milestones || [], limit = trendTooltipEventLimit2(), visibleEvents = item.events.slice(0, limit), remaining = item.events.length - visibleEvents.length, eventSections = visibleEvents.length ? `<div class="trend-event-section"><b>${trendState2.frequency === "day" ? "當日" : "本月"}交易 · ${item.events.length} 筆</b>${trendEventRows(visibleEvents)}${remaining > 0 ? `<button type="button" class="trend-tooltip-more" data-trend-detail-date="${escapeHtml(item.date)}">查看全部 ${item.events.length} 筆</button>` : ""}</div>` : "";
-      return `<b class="trend-tooltip-date">${escapeHtml(trendDateLabel(item.date))}</b>${trendMilestoneSummary(milestones)}${(item.splits || []).map((event) => `<p class="split-row-note">${escapeHtml(event.symbol)} · ${escapeHtml(event.type)}（股數 × ${event.ratio.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}）</p>`).join("")}<div class="trend-value-block"><span>目前持有市值${item.estimated ? " · 估算" : ""}</span><strong>${fmt(item.market)} ${item.returnRate == null ? "" : `<em class="${trendReturnClass(item.returnRate)}">(${fmtReturnPercent2(item.returnRate)})</em>`}</strong></div><div class="trend-value-block trend-change-block"><span>${comparison}</span><strong class="${trendReturnClass(item.marketChange)}">${signedMoney(item.marketChange)} ${item.marketChangeRate == null ? "" : `<em>(${fmtReturnPercent2(item.marketChangeRate)})</em>`}</strong></div>${eventSections}${item.missing.length ? `<p class="trend-warning">${escapeHtml(item.missing.join("、"))} 缺少當期價格，以取得成本估算。</p>` : ""}`;
+      const comparison = trendState2.frequency === "day" ? "較前一交易日" : "較上月", milestones2 = item.milestones || [], limit = trendTooltipEventLimit2(), visibleEvents = item.events.slice(0, limit), remaining = item.events.length - visibleEvents.length, eventSections = visibleEvents.length ? `<div class="trend-event-section"><b>${trendState2.frequency === "day" ? "當日" : "本月"}交易 · ${item.events.length} 筆</b>${trendEventRows(visibleEvents)}${remaining > 0 ? `<button type="button" class="trend-tooltip-more" data-trend-detail-date="${escapeHtml(item.date)}">查看全部 ${item.events.length} 筆</button>` : ""}</div>` : "";
+      return `<b class="trend-tooltip-date">${escapeHtml(trendDateLabel(item.date))}</b>${trendMilestoneSummary(milestones2)}${(item.splits || []).map((event) => `<p class="split-row-note">${escapeHtml(event.symbol)} · ${escapeHtml(event.type)}（股數 × ${event.ratio.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}）</p>`).join("")}<div class="trend-value-block"><span>目前持有市值${item.estimated ? " · 估算" : ""}</span><strong>${fmt(item.market)} ${item.returnRate == null ? "" : `<em class="${trendReturnClass(item.returnRate)}">(${fmtReturnPercent2(item.returnRate)})</em>`}</strong></div><div class="trend-value-block trend-change-block"><span>${comparison}</span><strong class="${trendReturnClass(item.marketChange)}">${signedMoney(item.marketChange)} ${item.marketChangeRate == null ? "" : `<em>(${fmtReturnPercent2(item.marketChangeRate)})</em>`}</strong></div>${eventSections}${item.missing.length ? `<p class="trend-warning">${escapeHtml(item.missing.join("、"))} 缺少當期價格，以取得成本估算。</p>` : ""}`;
     }
     function trendDetailDrawer(item) {
       if (!item) return "";
@@ -3791,17 +3957,17 @@
       return new Set(selected);
     }
     function trendMarkerLabel(item, events = visibleTrendMarkerEvents(item.events)) {
-      const newSymbols = getSettings().showNewStockMarker ?? true ? events.filter((event) => event.isNew).map((event) => event.symbol) : [], milestones = visibleTrendMilestones(item.milestones), parts = [];
+      const newSymbols = getSettings().showNewStockMarker ?? true ? events.filter((event) => event.isNew).map((event) => event.symbol) : [], milestones2 = visibleTrendMilestones(item.milestones), parts = [];
       if (newSymbols.length) parts.push(`首次持有 ${newSymbols.join("、")}`);
       else if (events.length) parts.push(`${events.length} 筆交易`);
-      if (milestones.length) parts.push(milestones.map((row) => row.label).join("、"));
+      if (milestones2.length) parts.push(milestones2.map((row) => row.label).join("、"));
       return `${trendDateLabel(item.date)}，${parts.join("，")}`;
     }
     function trendMarkerOverlays(points, x, y, width, height, milestoneIndexes = /* @__PURE__ */ new Set()) {
       return points.map((item, index) => {
-        const events = visibleTrendMarkerEvents(item.events), milestones = visibleTrendMilestones(item.milestones);
-        if (!events.length && (!milestones.length || isCompactTrendChart() && !milestoneIndexes.has(index))) return "";
-        const isNew = (getSettings().showNewStockMarker ?? true) && events.some((event) => event.isNew), hasAsset = milestones.some((row) => row.kind === "asset"), hasGain = milestones.some((row) => row.kind === "gain"), kind = events.length === 1 ? events[0].type.toLowerCase() : "mixed", className = isNew ? "new-stock" : hasAsset ? "milestone-asset" : hasGain ? "milestone-gain" : `event-${kind}`;
+        const events = visibleTrendMarkerEvents(item.events), milestones2 = visibleTrendMilestones(item.milestones);
+        if (!events.length && (!milestones2.length || isCompactTrendChart() && !milestoneIndexes.has(index))) return "";
+        const isNew = (getSettings().showNewStockMarker ?? true) && events.some((event) => event.isNew), hasAsset = milestones2.some((row) => row.kind === "asset"), hasGain = milestones2.some((row) => row.kind === "gain"), kind = events.length === 1 ? events[0].type.toLowerCase() : "mixed", className = isNew ? "new-stock" : hasAsset ? "milestone-asset" : hasGain ? "milestone-gain" : `event-${kind}`;
         return `<button type="button" class="trend-event-marker ${className}" data-trend-marker="${index}" aria-label="${escapeHtml(trendMarkerLabel(item, events))}" style="left:${x(index) / width * 100}%;top:${y(item.market) / height * 100}%"><span class="trend-event-halo" aria-hidden="true"></span><span class="trend-event-dot" aria-hidden="true"></span></button>`;
       }).join("");
     }
@@ -3809,8 +3975,8 @@
       const compact3 = isCompactTrendChart(), compactLabels = compact3 ? compactMilestoneLabels(points) : [], minLeft = compact3 ? 18 : 8, maxLeft = compact3 ? 82 : 92;
       return points.map((item, index) => {
         if (!indexes.has(index)) return "";
-        const milestones = visibleTrendMilestones(item.milestones).filter((milestone) => !compact3 || compactLabels.some((label) => label.index === index && label.kind === milestone.kind));
-        return milestones.map((milestone, offset) => {
+        const milestones2 = visibleTrendMilestones(item.milestones).filter((milestone) => !compact3 || compactLabels.some((label) => label.index === index && label.kind === milestone.kind));
+        return milestones2.map((milestone, offset) => {
           const left = Math.max(minLeft, Math.min(maxLeft, x(index) / width * 100)), top = y(item.market) / height * 100, mobileLane = compactLabels.findIndex((label) => label.index === index && label.kind === milestone.kind), raise = 12 + (compact3 ? mobileLane * 27 : offset * 30);
           return `<span class="trend-milestone-label ${milestone.kind === "gain" ? "is-gain" : "is-asset"}" aria-hidden="true" style="left:${left}%;top:${top}%;transform:translate(-50%,-100%) translateY(-${raise}px)">${escapeHtml(milestone.label)}</span>`;
         }).join("");
@@ -4130,9 +4296,9 @@
           }
         }
         const remember = () => {
-          const fields = snapshot(form);
-          if (JSON.stringify(fields) === baseline) drafts.delete(key);
-          else drafts.set(key, { recordId, fields });
+          const fields2 = snapshot(form);
+          if (JSON.stringify(fields2) === baseline) drafts.delete(key);
+          else drafts.set(key, { recordId, fields: fields2 });
         };
         form.addEventListener("input", remember);
         form.addEventListener("change", remember);
@@ -4380,6 +4546,7 @@
   var accountMenuCleanup = null;
   var logoutInProgress = false;
   var projectionInvalid = false;
+  var projectionControls = /* @__PURE__ */ new WeakMap();
   var accountSaveState = { state: "ready", error: null };
   var settingsStore = createSettingsStore({ repository: settingsRepository, initialSettings: settings });
   settings = settingsStore.getSnapshot();
@@ -4770,12 +4937,10 @@
       if (amount) amount.textContent = forecast.coverageComplete ? fmt(forecast.annual) : "資料待補齊";
       if (hint) hint.textContent = projectionDividendHint(forecast);
       const form = document.querySelector("#retirementProjectionForm"), result = document.querySelector("#retirementProjectionResult");
-      if (form && result && retirementBirthMonthIsConfirmed()) {
+      if (form && result) {
         const values = projectionValuesFromForm(form);
-        if (!validateProjectionValues(values)) {
-          const projection = calculateRetirementProjection(projectionInput(values));
-          updateProjectionResult(result, projection);
-        }
+        const controls = projectionControls.get(form);
+        if (!projectionError(values, controls)) refreshProjection(result, values, controls);
       }
       return;
     }
@@ -5622,7 +5787,22 @@
     const [year, month] = String(value || "").split("-");
     return year && month ? `${year} 年 ${Number(month)} 月` : "—";
   }
-  function retirementProjectionResult(projection) {
+  function projectionComparison(projection, original) {
+    if (!original) return "";
+    const previous = original.targetAge;
+    const next = projection.targetAge;
+    const sameBirth = original.birthMonth === projection.birthMonth;
+    const difference = next - previous;
+    let change = "退休年齡不變";
+    if (!sameBirth) change = "出生年月不同，分開試算";
+    else if (next == null) change = "情境尚未達標";
+    else if (previous == null) change = "情境可達標";
+    else if (difference) change = `${difference > 0 ? "延後" : "提早"} ${Math.abs(difference)} 年`;
+    return `<div class="projection-comparison">
+    <b>情境試算</b><span>原計畫${previous == null ? "未達標" : ` ${previous} 歲退休`}</span><em>${change}</em>
+  </div>`;
+  }
+  function retirementProjectionResult(projection, original = null) {
     const forecast = dividendForecast();
     if (transactions.length && !forecast.coverageComplete) return dividendCoverageNotice(forecast);
     if (!projection.currentMonthlyExpense) return `<section class="panel projection-needs-data"><p class="eyebrow">還差一項資料</p><h2>先建立退休生活預算</h2><p>完成至少一筆生活支出後，才能計算通膨後生活費、退休目標資產與達標年齡。</p><button class="primary" type="button" data-page="budget">前往生活預算</button></section>`;
@@ -5631,32 +5811,35 @@
     const facts = timing ? [
       ["退休時預估資產", fmt(projection.projectedAssets)],
       ["退休時預估年股息", fmt(projection.projectedAssets * projection.dividendYield)],
-      ["100 歲預估剩餘資產", fmt(projection.assetsAtLifeExpectancy)],
-      ["賣股提領率上限", cap]
+      ["100 歲預估剩餘資產", fmt(projection.assetsAtLifeExpectancy)]
     ] : [
       ["目前可投資資產", fmt(projection.currentAssets)],
       ["每月生活費目標", fmt(projection.currentMonthlyExpense)],
-      ["預計每月投入", fmt(projection.monthlyContribution)],
-      ["賣股提領率上限", cap]
+      ["預計每月投入", fmt(projection.monthlyContribution)]
     ];
     const headline = !timing ? "100 歲前尚未達標" : timing.now ? "現在可退休" : `${projection.targetAge} 歲`;
     return `<section tabindex="-1" class="panel projection-hero ${timing ? "is-on-time" : "is-behind"}" aria-live="polite">
     <div class="projection-answer">
+      ${coverageLandscape(timing ? 100 : null, { decorative: true })}
       <div class="overview-retirement-heading">
-        <h2>最早可退休年齡</h2>
+        <h2>${original ? "情境退休年齡" : "最早可退休年齡"}</h2>
         ${timing ? '<span class="overview-retirement-status">可支應至 100 歲</span>' : ""}
       </div>
-      <strong>${headline}</strong>
-      ${timing ? `<p>${timing.date}${timing.now ? "" : ` · 距今 ${timing.duration}`}</p>
-        ${overviewRetirementTimeline(projection)}` : "<p>依目前的股息、其他收入與賣股提領上限，退休後的生活費仍有缺口。可調整每月投入、生活預算或進階假設。</p>"}
+      <div class="projection-headline"><strong>${headline}</strong>${timing && !timing.now ? "可退休" : ""}</div>
+      ${timing ? `<p>${timing.date}${timing.now ? "" : ` · 距今 ${timing.duration}`}</p>` : "<p>目前的股息、其他收入及賣股提領額仍不足以支付生活費。可調整投入或支出。</p>"}
     </div>
     <dl class="projection-kpis">
       ${facts.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}
     </dl>
+    ${projectionComparison(projection, original)}
   </section>
   <section class="panel projection-chart-panel">
-    ${projectionChart(projection)}
-    <p class="projection-rule">退休後先用股息與其他收入支付生活費，不足時才在提領上限內賣股。${timing ? "100 歲剩餘資產已扣除賣股提領。" : "尚未達標，圖表僅顯示累積資產階段。"}</p>
+    ${projectionChart(projection, original)}
+    <details class="projection-timing">
+      <summary>提領率上限 ${cap}${timing ? " · 查看退休時間軸" : " · 查看提領方式"}</summary>
+      ${timing ? overviewRetirementTimeline(projection) : ""}
+      <p class="projection-rule">退休後先用股息與其他收入支付生活費，不足時才在提領上限內賣股。${timing ? "100 歲剩餘資產已扣除賣股提領。" : "尚未達標，圖表僅顯示累積資產階段。"}</p>
+    </details>
   </section>`;
   }
   function retirementBirthMonthRequiredResult() {
@@ -5698,41 +5881,46 @@
   function retirementCalculatorPage() {
     const projection = calculateRetirementProjection(projectionInput());
     const birthMonthConfirmed = retirementBirthMonthIsConfirmed();
-    return `<section class="projection-page">
+    return `<form id="retirementProjectionForm" class="projection-page" novalidate>
+    <div class="projection-profile">
+      <label for="projectionBirth">出生年月</label>
+      <input id="projectionBirth" class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" value="${birthMonthConfirmed ? projection.birthMonth : ""}" required aria-describedby="birthMonthHint">
+      <small id="birthMonthHint">${birthMonthConfirmed ? `目前 ${projection.currentAge} 歲` : "選擇出生年月後會自動開始試算。"}</small>
+      <span class="projection-auto-save" id="projectionSaveStatus" role="status">修改後自動儲存</span>
+    </div>
     <div id="retirementProjectionResult">
       ${birthMonthConfirmed ? retirementProjectionResult(projection) : retirementBirthMonthRequiredResult()}
     </div>
-    <form id="retirementProjectionForm" class="panel projection-form" novalidate>
-      <div class="panel-title">
-        <h2>試算條件</h2>
-        <p class="projection-auto-save" id="projectionSaveStatus" role="status">修改後自動儲存</p>
+    <section class="panel projection-form" aria-label="試算條件">
+      <div class="projection-modes">
+        <div role="group" aria-label="試算模式">
+          <button type="button" data-projection-mode="plan" aria-pressed="true">${navIcon("budget")}我的退休計畫</button>
+          <button type="button" data-projection-mode="trial" aria-pressed="false">${navIcon("retirement-calculator")}情境試算</button>
+        </div>
+        <div class="projection-mode-status">
+          <span class="projection-mode-note"></span>
+          <button type="button" class="projection-link" data-reset-scenario hidden>還原原計畫</button>
+        </div>
       </div>
-      <div id="projectionFormError" class="budget-error-summary" role="alert" tabindex="-1" hidden></div>
-      <div class="projection-form-grid">
-        <label>出生年月
-          <input class="birth-month-input" name="birthMonth" type="month" min="1900-01" max="${currentYearMonth()}" value="${birthMonthConfirmed ? projection.birthMonth : ""}" required aria-describedby="birthMonthHint">
-          <small id="birthMonthHint">${birthMonthConfirmed ? `目前為 ${projection.currentAge} 歲，年齡會自動更新。` : "選擇出生年月後會自動開始試算。"}</small>
-        </label>
-        <label>預計每月投入（元）
-          <input name="monthlyContribution" type="number" min="0" max="10000000" step="1000" value="${projection.monthlyContribution.toFixed(0)}" required>
-          <small>退休前每月額外投入的金額。</small>
-        </label>
-        <label>退休時其他月收入（元）
-          <input name="otherMonthlyIncome" type="number" min="0" max="10000000" step="1000" value="${projection.otherMonthlyIncome}" required>
-          <small>例如年金或租金，退休後固定，不隨通膨增加。</small>
-        </label>
+      <div class="projection-form-grid projection-primary">
+        ${projectionControl("monthlyContribution", "預計每月投入（元）", projection.monthlyContribution)}
+        ${projectionControl("monthlyExpense", "每月生活費（元）", projection.currentMonthlyExpense ? Math.round(projection.currentMonthlyExpense) : "")}
+        ${projectionControl("annualReturnRate", "年化總報酬率（%）", settings.retirementAnnualReturnRate, { max: 20, range: 20, step: 0.1 })}
+      </div>
+      <div class="projection-income">
+        <label for="projectionOtherIncome">退休時其他月收入（元）</label>
+        <input id="projectionOtherIncome" name="otherMonthlyIncome" type="number" min="0" max="10000000" step="1000" value="${projection.otherMonthlyIncome}" required>
+        <small>例如年金或租金，退休後固定，不隨通膨增加。</small>
       </div>
       <details class="projection-assumptions">
         <summary>進階假設</summary>
         <div class="projection-form-grid">
-          <label>預期年化總報酬率（%）
-            <input name="annualReturnRate" type="number" min="0" max="20" step="0.1" value="${settings.retirementAnnualReturnRate}" required>
-            <small>含配息。推估股價成長時會扣除殖利率，避免重複計算。</small>
-          </label>
-          <label>賣股提領率上限（%）
-            <input name="withdrawalRate" type="number" min="0" max="10" step="0.1" value="${settings.retirementWithdrawalRate}" required>
-            <small>股息與其他收入不足時，每年最多可賣出的資產比例。預設 0%，不賣股。</small>
-          </label>
+          ${projectionControl("withdrawalRate", "賣股提領率上限（%）", settings.retirementWithdrawalRate, {
+      max: 10,
+      range: 10,
+      step: 0.1,
+      hint: "股息與其他收入不足時，每年最多可賣出的資產比例。預設 0%，不賣股。"
+    })}
           <div class="projection-shared-rate">
             <b>年通膨率</b><strong>${escapeHtml(settings.retirementInflationRate)}%</strong>
             <small>沿用退休生活預算</small>
@@ -5741,10 +5929,10 @@
         </div>
       </details>
       <button type="button" class="secondary projection-jump">回到試算結果 ↑</button>
-    </form>
+    </section>
     ${projectionSources(projection)}
     <p class="projection-disclaimer">股息依目前持股近 12 個月配息推估。試算至 100 歲，未計入稅費及市場波動，結果僅供規劃參考。</p>
-  </section>`;
+  </form>`;
   }
   function gainMilestoneInterval() {
     return normaliseGainMilestoneInterval(settings.gainMilestoneInterval);
@@ -6855,17 +7043,42 @@ date,acquisition_type,symbol,quantity,price,fee
   }
   function projectionValuesFromForm(form) {
     const data = new FormData(form);
-    const fields = {};
-    for (const key of ["birthMonth", "otherMonthlyIncome", "monthlyContribution", "annualReturnRate", "withdrawalRate"]) fields[key] = data.get(key);
-    return readProjectionInputs(fields, currentYearMonth());
+    const fields2 = {};
+    for (const key of ["birthMonth", "otherMonthlyIncome", "monthlyContribution", "annualReturnRate", "withdrawalRate"]) fields2[key] = data.get(key);
+    return readProjectionInputs(fields2, currentYearMonth());
   }
-  function updateProjectionResult(result, projection) {
+  function projectionError(values, controls) {
+    const error = validateProjectionValues(values);
+    if (error) return error;
+    const expense = controls?.customExpense;
+    if (expense != null && !(expense > 0 && expense <= 1e7)) {
+      return { field: "monthlyExpense", message: "情境月生活費請填寫大於 0、至多 1,000 萬元的金額。" };
+    }
+    return null;
+  }
+  function refreshProjection(result, values, controls) {
+    const input = projectionInput(values);
+    const scenario = withScenarioExpense(input, controls?.customExpense);
+    const projection = calculateRetirementProjection(scenario);
+    let original = null;
+    if (controls?.original) {
+      const saved = readProjectionInputs(controls.original, input.currentMonth);
+      if (!validateProjectionValues(saved) && input.currentMonthlyExpense > 0) {
+        original = calculateRetirementProjection({ ...input, ...saved });
+      }
+    }
+    updateProjectionResult(result, projection, original);
+  }
+  function updateProjectionResult(result, projection, original) {
     const selected = result.querySelector("#projectionRetirementChart")?.dataset.activeIndex;
+    const timelineOpen = result.querySelector(".projection-timing")?.open;
     const expanded = result.querySelector(".chart-data-table")?.open;
-    result.innerHTML = retirementProjectionResult(projection);
-    bindProjectionChart(projection, result, selected);
+    result.innerHTML = retirementProjectionResult(projection, original);
+    bindProjectionChart(projection, result, selected, original);
     const table = result.querySelector(".chart-data-table");
     if (table && expanded) table.open = true;
+    const timing = result.querySelector(".projection-timing");
+    if (timing && timelineOpen) timing.open = true;
     result.querySelectorAll("[data-page]").forEach((button) => {
       button.addEventListener("click", () => navigateToPage(button.dataset.page));
     });
@@ -6889,46 +7102,61 @@ date,acquisition_type,symbol,quantity,price,fee
       target?.scrollIntoView({ block: "center" });
       target?.focus({ preventScroll: true });
     });
-    const persist = (values) => {
-      const status = document.querySelector("#projectionSaveStatus");
-      projectionAutosave.schedule({ retirementBirthMonth: values.birthMonth, retirementBirthMonthConfirmed: true, retirementCurrentAge: values.currentAge, retirementOtherMonthlyIncome: values.otherMonthlyIncome, retirementMonthlyContribution: values.monthlyContribution, retirementAnnualReturnRate: values.annualReturnRate * 100, retirementWithdrawalRate: values.withdrawalRate * 100, retirementSaleWithdrawalRateVersion: 1 }, () => {
-        if (status?.isConnected) status.textContent = "已自動儲存";
+    const result = form.querySelector("#retirementProjectionResult");
+    const status = form.querySelector("#projectionSaveStatus");
+    const birthHint = form.querySelector("#birthMonthHint");
+    let planStatus = status.textContent;
+    let revision = 0;
+    function persist(values) {
+      const version = ++revision;
+      planStatus = "正在自動儲存…";
+      projectionAutosave.schedule({
+        retirementBirthMonth: values.birthMonth,
+        retirementBirthMonthConfirmed: true,
+        retirementCurrentAge: values.currentAge,
+        retirementOtherMonthlyIncome: values.otherMonthlyIncome,
+        retirementMonthlyContribution: values.monthlyContribution,
+        retirementAnnualReturnRate: Number(form.elements.annualReturnRate.value),
+        retirementWithdrawalRate: Number(form.elements.withdrawalRate.value),
+        retirementSaleWithdrawalRateVersion: 1
+      }, () => {
+        if (version !== revision) return;
+        planStatus = "已自動儲存";
+        if (status.isConnected && !controls.original) status.textContent = planStatus;
       });
-      if (cloudUser) updateAccountSaveState(accountSaveState);
-    };
-    const update = () => {
+    }
+    const controls = bindProjectionControls(form, (savePlan) => {
       if (dataMaintenance) return;
-      const values = projectionValuesFromForm(form), error = validateProjectionValues(values), status = document.querySelector("#projectionSaveStatus"), birthHint = document.querySelector("#birthMonthHint");
-      if (birthHint) birthHint.textContent = error?.field === "birthMonth" ? error.message : `目前為 ${values.currentAge} 歲，年齡會自動更新。`;
-      form.querySelectorAll("input").forEach((input) => {
-        input.removeAttribute("aria-invalid");
-        input.closest("label")?.classList.remove("has-error");
-      });
-      projectionInvalid = Boolean(error);
+      const values = projectionValuesFromForm(form);
+      const error = projectionError(values, controls);
+      const trial = !!controls.original;
+      const missingBirth = !values.birthMonth && !savePlan;
+      birthHint.textContent = missingBirth ? "選擇出生年月後會自動開始試算。" : error?.field === "birthMonth" ? error.message : `目前 ${values.currentAge} 歲`;
+      form.querySelectorAll("input[aria-invalid]").forEach((input) => input.removeAttribute("aria-invalid"));
+      if (savePlan) {
+        projectionInvalid = Boolean(error);
+        if (error) {
+          revision++;
+          void projectionAutosave.cancel();
+          planStatus = "試算條件尚未儲存";
+        } else persist(values);
+        if (cloudUser) updateAccountSaveState(accountSaveState);
+      }
+      status.textContent = trial ? "僅供試算 · 不儲存" : planStatus;
       if (error) {
-        const field = form.elements[error.field];
-        field?.setAttribute("aria-invalid", "true");
-        field?.closest("label")?.classList.add("has-error");
-        void projectionAutosave.cancel();
-        if (status) status.textContent = error.message;
-        const result2 = document.querySelector("#retirementProjectionResult");
-        if (result2) result2.innerHTML = `<section class="panel projection-needs-data" role="alert">
+        if (missingBirth) {
+          result.innerHTML = retirementBirthMonthRequiredResult();
+          return;
+        }
+        form.elements[error.field]?.setAttribute("aria-invalid", "true");
+        result.innerHTML = `<section class="panel projection-needs-data" role="alert">
         <h2>請修正試算條件以更新結果。</h2><p>${escapeHtml(error.message)}</p>
       </section>`;
-        if (cloudUser) updateAccountSaveState(accountSaveState);
         return;
       }
-      const result = document.querySelector("#retirementProjectionResult");
-      const projection = calculateRetirementProjection(projectionInput(values));
-      if (result) updateProjectionResult(result, projection);
-      if (status) status.textContent = "正在自動儲存…";
-      persist(values);
-    };
-    form.addEventListener("input", update);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      update();
+      refreshProjection(result, values, controls);
     });
+    projectionControls.set(form, controls);
     bindProjectionChart(calculateRetirementProjection(projectionInput()), document);
   }
   function bindOverviewBirthMonth() {

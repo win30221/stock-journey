@@ -20,3 +20,13 @@ export function validateProjectionValues(values) {
   if (!(values.withdrawalRate>=0&&values.withdrawalRate<=0.1)) return {field:'withdrawalRate',message:'賣股提領率請填寫 0% 到 10%。'};
   return null;
 }
+
+// Preserve each item's inflation policy, basis month and share of the selected budget.
+export function withScenarioExpense(input, expense) {
+  if (expense == null) return input;
+  const scale = input.currentMonthlyExpense > 0 ? expense / input.currentMonthlyExpense : 0;
+  const budgetItems = scale && input.budgetItems?.length
+    ? input.budgetItems.map(item => ({ ...item, occurrenceAmount:Number(item.occurrenceAmount) * scale }))
+    : [];
+  return { ...input, budgetItems, currentMonthlyExpense:expense, expenseBaseMonth:input.currentMonth };
+}

@@ -272,6 +272,9 @@ test('retirement chart keeps its selected year and readable details across theme
   const table = page.locator('.chart-data-scroll');
   await chart.waitFor();
   assert.match(await answer.innerText(), /距今 .*年 2 個月/);
+  assert.match(await readout.innerText(), /80 歲/);
+  assert.match(await readout.innerText(), /本期生活費/);
+  await page.locator('[data-projection-index="0"]').click();
   assert.match(await readout.innerText(), /30,000 元/);
   await page.locator('.chart-data-table summary').click();
   assert.equal(await table.locator('tbody tr').count(), 67);
@@ -1435,4 +1438,78 @@ test('settings tabs preserve pending input, theme previews and saved chart contr
   await page.locator('#editChartPreferences').click();
   assert.equal(await page.locator('#trendTooltipEventLimit').inputValue(), '8');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('retirement scenario stays separate from pending plan saves, restores budget and supports precise controls', async t => {
+  const page = await newPage(t);
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = {
+    transactions:[],
+    settings:[{...createDefaultSettings(), retirementBirthMonth:'1992-02', retirementBirthMonthConfirmed:true,
+      retirementWithdrawalRate:4, retirementMonthlyContribution:18000}],
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:1000}],
+    budgetItems:[{id:'rent',planId:'default',sortOrder:0,name:'房租',bucket:'NEED',isActive:true,
+      calculationMode:'RECURRING',occurrenceAmount:20000,frequency:'MONTHLY',intervalCount:1,amountBaseMonth:'2026-12'}],
+  };
+  const writes = [];
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test',name:'測試帳號'}}}));
+  await page.route('**/api/data', route => {
+    if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON().data);
+    return route.fulfill({json:{revision:writes.length + 1, data:writes.at(-1) || data}});
+  });
+  await page.goto(origin+'/dist/#retirement-calculator');
+  const input = key => page.locator('[name="'+key+'"]');
+  const slider = key => page.locator('[data-slider="'+key+'"]');
+  const trial = page.locator('[data-projection-mode="trial"]');
+  const plan = page.locator('[data-projection-mode="plan"]');
+  const expense = input('monthlyExpense');
+  assert.equal(await expense.inputValue(), '22000');
+  await input('monthlyContribution').fill('18750');
+  await input('annualReturnRate').fill('6.3');
+  assert.equal(await slider('monthlyContribution').inputValue(), '18750');
+  assert.equal(await slider('annualReturnRate').inputValue(), '6.3');
+  const baseline = await page.locator('.projection-kpis').innerText();
+  await expense.fill('32680');
+  assert.equal(await trial.getAttribute('aria-pressed'), 'true');
+  assert.equal(await slider('monthlyExpense').inputValue(), '32680');
+  await slider('monthlyContribution').fill('25555');
+  assert.equal(await input('monthlyContribution').inputValue(), '25555');
+  assert.ok(await page.locator('.projection-original-line').isVisible());
+  await input('annualReturnRate').fill('20.1');
+  assert.equal(await input('annualReturnRate').getAttribute('aria-invalid'), 'true');
+  await slider('annualReturnRate').fill('5.25');
+  await input('birthMonth').fill('1986-09');
+  await input('otherMonthlyIncome').fill('13580');
+  assert.match(await page.locator('#birthMonthHint').innerText(), /40 歲/);
+  await page.setViewportSize({width:320,height:820});
+  await page.emulateMedia({colorScheme:'dark'});
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator('[data-restore-budget]').click();
+  assert.equal(await expense.inputValue(), '22000');
+  await plan.click();
+  assert.equal(await input('birthMonth').inputValue(), '1992-02');
+  assert.equal(await input('monthlyContribution').inputValue(), '18750');
+  assert.equal(await input('annualReturnRate').inputValue(), '6.3');
+  assert.equal(await page.locator('.projection-kpis').innerText(), baseline);
+  await trial.click();
+  assert.equal(await input('otherMonthlyIncome').inputValue(), '13580');
+  await page.locator('[data-reset-scenario]').click();
+  assert.equal(await plan.getAttribute('aria-pressed'), 'true');
+  await slider('monthlyExpense').fill('29001');
+  assert.equal(await expense.inputValue(), '29001');
+  assert.equal(await trial.getAttribute('aria-pressed'), 'true');
+  await page.waitForTimeout(750);
+  assert.ok(writes.length);
+  for (const write of writes) {
+    assert.equal(write.settings[0].retirementBirthMonth, '1992-02');
+    assert.equal(write.settings[0].retirementMonthlyContribution, 18750);
+    assert.equal(write.settings[0].retirementOtherMonthlyIncome, 0);
+    assert.equal(write.budgetItems[0].occurrenceAmount, 20000);
+  }
+  assert.equal(writes.at(-1).settings[0].retirementAnnualReturnRate, 6.3);
+  await page.reload();
+  assert.equal(await expense.inputValue(), '22000');
+  assert.equal(await plan.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.projection-kpis').innerText(), baseline);
 });
