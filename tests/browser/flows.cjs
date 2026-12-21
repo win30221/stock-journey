@@ -635,14 +635,19 @@ test('dividend filters preserve paid and announced totals, cross-year receipts a
   await page.locator('#dividendAll').click();
   assert.equal(await events.count(), 2);
   await page.locator('#dividendEx').click();
+  await page.locator('#dividendEx[aria-pressed="true"]').waitFor();
   assert.deepEqual(await amounts.allTextContents(), ['3,700 元','1,800 元','1,900 元','200 元']);
   await page.locator('#dividendPayment').click();
+  await page.locator('#dividendPayment[aria-pressed="true"]').waitFor();
   await year.selectOption('2027');
   assert.deepEqual(await amounts.allTextContents(), ['1,200 元','0 元','1,200 元','100 元']);
-  await page.locator('.dividend-actions [data-page="settings"]').click();
-  await page.locator('.basis-choice label').filter({hasText:'依除息日'}).click();
-  assert.equal(await page.locator('#basisMonth').innerText(), '6 月');
+  assert.equal(await page.locator('#basisExample b').innerText(), '7 月');
+  await page.locator('#dividendEx').click();
+  await page.locator('#dividendEx[aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator('#basisExample b').innerText(), '6 月');
   await page.setViewportSize({width:1360,height:900});
+  await navigate(page, 'settings');
+  assert.equal((await exportBackup(page)).settings.dividendDateBasis, 'EX_DIVIDEND_DATE');
   await navigate(page, 'dividends');
   assert.equal(await year.inputValue(), '2026');
   assert.deepEqual(await amounts.allTextContents(), ['3,700 元','1,800 元','1,900 元','200 元']);
@@ -700,9 +705,54 @@ test('dividend stock and month filters combine without changing the portfolio to
   await page.locator('#dividendEx').click();
   await navigate(page, 'overview');
   await navigate(page, 'dividends');
-  assert.equal(await page.locator('#dividendPayment').getAttribute('aria-pressed'), 'true');
+  await page.locator('#dividendEx[aria-pressed="true"]').waitFor();
 });
 
+
+test('dividend preference is available without receipts, survives reload and retries a failed save', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  let data = {
+    settings:[{...createDefaultSettings(),dividendDateBasis:'EX_DIVIDEND_DATE'}],
+    transactions:[], budgetItems:[], budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}],
+  };
+  const attempts = [];
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test-user',name:'測試帳號'}}}));
+  await page.route('**/api/data', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      attempts.push(body);
+      if (attempts.length === 1) return route.fulfill({status:503,json:{error:'測試寫入失敗'}});
+      data = body.data;
+    }
+    return route.fulfill({json:{revision:Math.max(1, attempts.length),data}});
+  });
+  await page.goto(origin+'/dist/#dividends');
+  const ex = page.locator('#dividendEx');
+  const payment = page.locator('#dividendPayment');
+  await page.locator('#divSync').waitFor();
+  await ex.click();
+  assert.equal(attempts.length, 0);
+  await payment.click();
+  const retry = page.locator('#operationError button');
+  await retry.waitFor();
+  assert.equal(await ex.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#basisExample b').innerText(), '6 月');
+  await retry.click();
+  await page.locator('#dividendPayment[aria-pressed="true"]').waitFor();
+  assert.equal(attempts.length, 2);
+  assert.equal(data.settings[0].dividendDateBasis,'PAYMENT_DATE');
+  await page.reload();
+  await page.locator('#dividendPayment[aria-pressed="true"]').waitFor();
+  assert.equal(await page.locator('#basisExample b').innerText(), '7 月');
+  await navigate(page, 'settings');
+  assert.equal(await page.getByText('股息歸屬方式').count(), 0);
+  await page.locator('#tab-chart').click();
+  await page.locator('label:has(#showNewStockMarker)').click();
+  await page.waitForFunction(() => document.querySelector('#settingsSaveStatus')?.textContent === '已自動儲存');
+  assert.equal(attempts.length, 3);
+  assert.equal(data.settings[0].dividendDateBasis, 'PAYMENT_DATE');
+});
 
 test('holdings totals, responsive transaction history and edits stay in sync', async t => {
   const page = await newPage(t);
@@ -1494,12 +1544,12 @@ test('settings tabs preserve pending input, theme previews and saved chart contr
   assert.equal(await page.locator('#gainMilestoneInterval').inputValue(), '101');
   await page.locator('label:has(#showNewStockMarker)').click();
   await page.locator('#tab-general').click();
-  await page.locator('.basis-choice label').last().click();
+  assert.equal(await page.getByText('股息歸屬方式').count(), 0);
   const saved = (await exportBackup(page)).settings;
   assert.equal(saved.trendTooltipEventLimit,8);
   assert.equal(saved.gainMilestoneInterval,1010000);
   assert.equal(saved.showNewStockMarker,false);
-  assert.equal(saved.dividendDateBasis,'EX_DIVIDEND_DATE');
+  assert.equal(saved.dividendDateBasis,'PAYMENT_DATE');
   await page.reload();
   await page.locator('#editChartPreferences').click();
   assert.equal(await page.locator('#trendTooltipEventLimit').inputValue(), '8');

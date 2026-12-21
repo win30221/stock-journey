@@ -69,12 +69,12 @@ test('manual transaction form previews total cost while typing', () => {
   assert.match(styles, /\.transaction-cost-preview\s*\{/);
 });
 
-test('dividend year control matches the app filter and button hierarchy', () => {
+test('dividend year and shared date basis are labelled together', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../frontend/js/app', 'dashboard.js'), 'utf8');
   const styles = fs.readFileSync(path.resolve(__dirname, '../frontend', 'styles.css'), 'utf8');
 
   assert.match(source, /class="dividend-year-picker"[^>]*>[\s\S]*?<span>顯示年度<\/span>[\s\S]*?id="dividendYear"/);
-  assert.match(source, /class="secondary" data-page="settings">調整計算方式<\/button>/);
+  assert.match(source, /role="group" aria-label="股息歸屬方式" aria-describedby="basisExample"/);
   assert.match(styles, /\.dividend-year-picker\s*\{[^}]*display:\s*grid/);
 });
 

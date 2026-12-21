@@ -800,8 +800,8 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
 .setting-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .settings-danger-card { border-color: var(--red-line); }
 .settings-danger-card h2 { color: var(--red); }
-.basis-choice, .comparison-ranges { display: flex; padding: 4px; gap: 3px; background: var(--canvas); border-radius: 10px; }
-.basis-choice label, .comparison-ranges button {
+.comparison-ranges { display: flex; padding: 4px; gap: 3px; background: var(--canvas); border-radius: 10px; }
+.comparison-ranges button {
   position: relative;
   flex: 1 0 auto;
   color: var(--muted);
@@ -814,15 +814,11 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
   border: none;
   background: none;
 }
-.basis-choice label:has(:checked), .comparison-ranges [aria-pressed="true"] {
+.comparison-ranges [aria-pressed="true"] {
   background: var(--card);
   color: var(--blue);
   box-shadow: 0 1px 5px #1537641c;
 }
-.basis-choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.basis-choice label:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
-.settings-page .basis-example { margin-top: 16px; background: var(--blue-wash); padding: 14px; border-radius: 10px; color: var(--body-text); }
-.basis-example b { color: var(--blue); white-space: nowrap; }
 .chart-settings { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .setting-switch, .setting-number-field {
   position: relative;
@@ -921,7 +917,7 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
   gap: 12px;
   flex-wrap: wrap;
 }
-.dividend-heading, .dividend-toolbar, .dividend-chart-title, .dividend-help { justify-content: space-between; }
+.dividend-heading, .dividend-toolbar, .dividend-chart-title { justify-content: space-between; }
 .dividend-year-picker { display: grid; grid-template-columns: auto auto; align-items: center; gap: 8px; color: var(--muted); font-size: .84rem; font-weight: 600; }
 .dividend-year-picker select, .dividend-actions select { cursor: pointer; min-width: 0; font-size: .9rem; }
 .dividend-actions .secondary { min-height: 44px; }
@@ -945,6 +941,15 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
 }
 .dividend-basis button[aria-pressed="true"] { color: var(--blue-strong); background: var(--blue-soft); font-weight: 750; }
 .dividend-basis button:hover { color: var(--blue-strong); }
+.dividend-basis button:disabled { cursor: progress; }
+.dividend-controls #basisExample {
+  margin: 8px 0 0;
+  text-align: right;
+  font-size: .82rem;
+  color: var(--muted);
+}
+.dividend-controls #basisExample b { color: var(--blue-strong); white-space: nowrap; }
+.dividend-controls #basisExample span { display: inline-block; }
 .dividend-metrics {
   display: grid;
   grid-template-columns: 1.2fr repeat(3, 1fr);
@@ -1040,7 +1045,7 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
   .dividend-months button:hover:not(.hide-tip) .dividend-tooltip { display: block; }
 }
 .dividend-note, .dividend-stock-total { color: var(--muted); font-size: .83rem; line-height: 1.65; margin: 14px 0 0; }
-.dividend-help .dividend-note { margin: 0; font-size: .83rem; flex: 1 1 380px; }
+.dividend-page > .dividend-note { margin: 0; }
 .dividend-caption { align-items: baseline; }
 .dividend-caption strong { margin-left: 4px; font-size: 1.1rem; color: var(--ink); overflow-wrap: anywhere; }
 .dividend-details .dividend-actions { display: grid; grid-template-columns: auto minmax(0, 220px); gap: 8px; }
@@ -1068,6 +1073,8 @@ main { width: 100%; max-width: 1360px; margin: 0 auto; padding: 30px clamp(20px,
   .dividend-count, .dividend-year-picker span { display: none; }
   .dividend-basis button { padding-inline: 9px; font-size: .83rem; }
   .dividend-toolbar { gap: 5px; }
+  .dividend-toolbar h2 { font-size: .9rem; }
+  .dividend-controls #basisExample { text-align: left; font-size: .79rem; }
 }
 @container (max-width: 920px) {
   .dividend-table :is(th,td) { padding-inline: 4px; font-size: .8rem; }
