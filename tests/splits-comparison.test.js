@@ -96,6 +96,8 @@ test('existing transaction and market views use corrected quantities and split-d
   assert.equal(f.run('transactionReturn(transactions[0]).percent'),0);
   assert.equal(f.run('groupReturn(transactionGroups()[0]).percent'),0);
   assert.match(f.run('marketDataPage()'),/0\.00%/);
+  assert.doesNotMatch(f.run('transactionsPage()'), /data-edit-transaction/);
+  f.collections.set('.transaction-group[open]', [{ dataset:{ holding:'0050' } }]);
   assert.match(f.run('transactionsPage()'),/調整後 400 股/);
   assert.equal(f.run('projectionInput().currentAssets'),10000);
 });

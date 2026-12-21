@@ -71,6 +71,44 @@ test('trend history keeps transactions and payouts within the as-of date and agg
   const monthly=aggregateTrendMonths(rows);assert.equal(monthly.length,1);assert.equal(monthly[0].dailyInvest,1220);assert.equal(monthly[0].transactions,2);assert.equal(monthly[0].dividends,0);
 });
 
+test('daily positions handle stale quotes across splits and preserve trade and market event order', async () => {
+  const { calculateTrendHistory } = await import('../frontend/js/domain/trend.js');
+  const day = n => '2026-01-0' + n;
+  const buy = (symbol, n, quantity, price) => ({
+    symbol, date:day(n), quantity, price, fee:0, acquisitionType:'MANUAL_BUY',
+  });
+  const input = {
+    transactions:[
+      buy('0050', 2, 4, 25), buy('2330', 1, 3, 50), buy('0050', 1, 10, 100),
+      buy('00999', 1, 1, 60), buy('2330', 2, 2, 110),
+    ],
+    marketCaches:[
+      { symbol:'2330', prices:[{ date:day(2), close:110 }], splits:[{ date:day(2), ratio:0.5 }] },
+      {
+        symbol:'0050', prices:[
+          { date:day(4), close:53 }, { date:day(1), close:100 }, { date:day(2), close:0 },
+          { date:day(4), close:55 }, { date:day(5), close:90 },
+        ],
+        splits:[{ date:day(3), ratio:0.5 }, { date:day(2), ratio:4 }],
+        dividends:[{ exDate:day(2), paymentDate:day(4), cash:1 }],
+      },
+      { symbol:'00999', prices:[{ date:day(4), close:62 }] },
+      { symbol:'00878', splits:[{ date:day(2), ratio:3 }] },
+    ],
+    dateBasis:'PAYMENT_DATE', asOfDate:day(4),
+  };
+  const original = structuredClone(input);
+  const rows = calculateTrendHistory(input);
+  assert.deepEqual(input, original);
+  assert.deepEqual(rows.map(row => row.date), [day(1), day(2), day(3), day(4)]);
+  assert.deepEqual(rows.map(row => row.cost), [1210, 1530, 1530, 1530]);
+  assert.deepEqual(rows.map(row => row.market), [1210, 1545, 1545, 1657]);
+  assert.deepEqual(rows.map(row => row.missing), [['2330', '00999'], ['00999'], ['00999'], []]);
+  assert.deepEqual(rows[1].events.map(row => [row.symbol, row.isNew]), [['0050', false], ['2330', false]]);
+  assert.deepEqual(rows[1].splits.map(row => row.symbol), ['2330', '0050']);
+  assert.equal(rows[3].dividends, 40);
+});
+
 test('repeated chart lookups reuse history and invalidate after transactions, prices or settings change',t=>{
   const f=createAppFixture(t);
   f.run(`transactions=[{id:'t',date:'2026-01-02',symbol:'0050',quantity:10,price:100,fee:0,acquisitionType:'MANUAL_BUY'}];marketCaches=[{symbol:'0050',prices:[{date:'2026-01-02',close:100}],dividends:[]}];let calculations=0;const originalTrendHistory=calculateTrendHistory;calculateTrendHistory=inputs=>{calculations++;return originalTrendHistory(inputs);};`);

@@ -29,8 +29,14 @@ function quantityFromIndex(index, symbol, date) {
   return quantityAtDate(index.get(symbol) || [], symbol, index.splits.get(symbol), date);
 }
 
-function priceDateIndex(marketCaches) {
-  return new Map(marketCaches.map(cache => [cache.symbol, (cache.prices || []).map(price=>price.date).sort()]));
+function priceDateIndex(marketCaches, events) {
+  const symbols = new Set(events.map(event => event.symbol));
+  const dates = new Map();
+  for (const cache of marketCaches) {
+    if (!symbols.has(cache.symbol)) continue;
+    dates.set(cache.symbol, (cache.prices || []).map(price => price.date).sort());
+  }
+  return dates;
 }
 
 function previousDateFromIndex(index, symbol, date) {
@@ -46,13 +52,17 @@ function previousDateFromIndex(index, symbol, date) {
 
 export function calculateDividendReceipts({ transactions, marketCaches, dateBasis }) {
   const quantities = transactionQuantityIndex(transactions, marketCaches);
-  const priceDates = priceDateIndex(marketCaches);
-  return marketCaches
-    .flatMap(cache => (cache.dividends || []).map(dividend => ({ ...dividend, symbol:cache.symbol })))
-    .filter(dividend => Number(dividend.cash) > 0 && (dividend.paymentDate || dividend.exDate))
+  // Only held symbols with a cash ex-date can yield an eligible receipt.
+  const events = marketCaches
+    .filter(cache => quantities.has(cache.symbol))
+    .flatMap(cache => (cache.dividends || [])
+      .filter(dividend => Number(dividend.cash) > 0 && dividend.exDate)
+      .map(dividend => ({ ...dividend, symbol:cache.symbol })));
+  const priceDates = priceDateIndex(marketCaches, events);
+  return events
     .map(dividend => {
       const basis = dateBasis === 'EX_DIVIDEND_DATE' ? dividend.exDate : (dividend.paymentDate || dividend.exDate);
-      const eligibleDate = dividend.exDate ? previousDateFromIndex(priceDates, dividend.symbol, dividend.exDate) : null;
+      const eligibleDate = previousDateFromIndex(priceDates, dividend.symbol, dividend.exDate);
       const eligible = eligibleDate ? quantityFromIndex(quantities, dividend.symbol, eligibleDate) * splitFactor(quantities.splits.get(dividend.symbol), eligibleDate, dividend.exDate) : 0;
       return { ...dividend, basis, eligibleDate, eligible, amount:eligible * Number(dividend.cash) };
     })
@@ -62,13 +72,20 @@ export function calculateDividendReceipts({ transactions, marketCaches, dateBasi
 export function calculateProjectedAnnualDividends({ transactions, marketCaches, asOfDate, requiredThroughDate = asOfDate }) {
   const end = /^\d{4}-\d{2}-\d{2}$/.test(asOfDate || '') ? asOfDate : new Date().toISOString().slice(0, 10);
   const startDate = new Date(`${end}T00:00:00Z`);
+  // Clamp the exclusive boundary before subtracting a year so Feb 29
+  // cannot roll forward to March 1 and drop that day's dividends.
+  if (end.endsWith('-02-29')) startDate.setUTCDate(28);
   startDate.setUTCFullYear(startDate.getUTCFullYear() - 1);
   const start = startDate.toISOString().slice(0, 10);
   const quantities = transactionQuantityIndex(transactions, marketCaches);
+  const currentQuantities = new Map();
+  for (const symbol of quantities.keys()) {
+    const quantity = quantityFromIndex(quantities, symbol, end);
+    if (quantity > 0) currentQuantities.set(symbol, quantity);
+  }
   const requiredThrough = /^\d{4}-\d{2}-\d{2}$/.test(requiredThroughDate || '') ? requiredThroughDate : end;
   const cachesBySymbol = new Map(marketCaches.map(cache => [cache.symbol, cache]));
-  const coverage = [...quantities.keys()]
-    .filter(symbol => quantityFromIndex(quantities, symbol, end) > 0)
+  const coverage = [...currentQuantities.keys()]
     .map(symbol => {
       const cache = cachesBySymbol.get(symbol);
       const from = cache?.dividendCoverageFrom || null;
@@ -76,14 +93,16 @@ export function calculateProjectedAnnualDividends({ transactions, marketCaches, 
       return { symbol, from, through, complete:Boolean(from && from <= start && through && through >= requiredThrough && splitCoverageComplete(cache, requiredThrough)) };
     });
   const incompleteSymbols = coverage.filter(row => !row.complete).map(row => row.symbol);
-  const rows = marketCaches.flatMap(cache => (cache.dividends || []).map(dividend => ({ ...dividend, symbol:cache.symbol })))
+  const rows = marketCaches
+    .filter(cache => currentQuantities.has(cache.symbol))
+    .flatMap(cache => (cache.dividends || []).map(dividend => ({ ...dividend, symbol:cache.symbol })))
     .filter(dividend => Number(dividend.cash) > 0)
     .filter(dividend => {
       const eventDate=dividend.exDate || dividend.paymentDate;
       return eventDate && eventDate > start && eventDate <= end;
     })
     .map(dividend => {
-      const quantity=quantityFromIndex(quantities, dividend.symbol, end);
+      const quantity = currentQuantities.get(dividend.symbol);
       const eventDate = dividend.exDate || dividend.paymentDate;
       const cash = Number(dividend.cash) / splitFactor(cachesBySymbol.get(dividend.symbol)?.splits, eventDate, end);
       return { symbol:dividend.symbol, date:eventDate, cash, originalCash:Number(dividend.cash), quantity, amount:quantity * cash };
@@ -94,14 +113,14 @@ export function calculateProjectedAnnualDividends({ transactions, marketCaches, 
 
 export function calculateStockDividendChecks(transactions, marketCaches) {
   const quantities = transactionQuantityIndex(transactions, marketCaches);
-  const priceDates = priceDateIndex(marketCaches);
   const events = marketCaches.flatMap(cache => (cache.dividends || []).filter(dividend => Number(dividend.stock) > 0 && (dividend.stockExDate || (!Object.hasOwn(dividend, 'stockExDate') && dividend.exDate))).map(dividend => ({ ...dividend, symbol:cache.symbol })));
+  const priceDates = priceDateIndex(marketCaches, events);
   return events.map(event => {
     const date = event.stockExDate || event.exDate;
     const eligibleDate = previousDateFromIndex(priceDates, event.symbol, date);
     return {
       event, eligibleDate,
-      matching:transactions.find(row => row.acquisitionType === 'STOCK_DIVIDEND' && row.symbol === event.symbol && row.date === date),
+      matching:quantities.get(event.symbol)?.find(row => row.acquisitionType === 'STOCK_DIVIDEND' && row.date === date),
       expected:(eligibleDate ? quantityFromIndex(quantities, event.symbol, eligibleDate) * splitFactor(quantities.splits.get(event.symbol), eligibleDate, date) : 0) * Number(event.stock) / 10,
     };
   });

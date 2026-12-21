@@ -85,7 +85,6 @@ function requestResult(request) {
 function transactionDone(transaction) {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error || Error('IndexedDB transaction aborted'));
   });
 }
@@ -93,8 +92,17 @@ function transactionDone(transaction) {
 async function indexedTransaction(storeNames, mode, action) {
   const database = await openDb();
   const transaction = database.transaction(storeNames, mode);
-  const result = action(transaction);
-  await transactionDone(transaction);
+  const done = transactionDone(transaction);
+  let result;
+  try {
+    result = action(transaction);
+  } catch (error) {
+    // A synchronous put() failure does not roll back a previously queued clear().
+    transaction.abort();
+    await done.catch(() => {});
+    throw error;
+  }
+  await done;
   return result;
 }
 

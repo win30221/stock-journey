@@ -22,13 +22,11 @@ export function calculatePortfolioSnapshot({
   }
   const holdings = calculateHoldingGroups(transactions, marketCaches, asOfDate);
   const latestBySymbol = new Map();
-  let latestMarketDate = null;
   for (const cache of marketCaches) {
     let latest = null;
     for (const price of cache.prices || []) {
       if (price.date > asOfDate || !Number.isFinite(Number(price.close)) || Number(price.close) <= 0) continue;
       if (!latest || price.date > latest.date) latest = price;
-      if (!latestMarketDate || price.date > latestMarketDate) latestMarketDate = price.date;
     }
     if (!latestBySymbol.has(cache.symbol)) latestBySymbol.set(cache.symbol, latest ? { ...latest, rawClose:latest.close, close:splitAdjustedPrice(latest, cache.splits, asOfDate) } : null);
   }
@@ -38,6 +36,11 @@ export function calculatePortfolioSnapshot({
   const [year, month, day] = asOfDate.split('-').map(Number);
   const summary = summarizeDividends(receipts, transactions, new Date(year, month - 1, day, 12), asOfDate);
   const portfolio = calculatePortfolioMetrics(holdings, symbol => latestBySymbol.get(symbol) || null, receipts);
+  // Quotes retained for the market browser must not advance the portfolio date.
+  let latestMarketDate = null;
+  for (const { last } of portfolio.holdings) {
+    if (last && (!latestMarketDate || last.date > latestMarketDate)) latestMarketDate = last.date;
+  }
   const forecast = calculateProjectedAnnualDividends({ transactions, marketCaches, asOfDate, requiredThroughDate });
   return {
     holdings,

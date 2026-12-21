@@ -1,7 +1,8 @@
 import { isYearMonth } from './retirement.js';
 import { validateTransactionFields } from './transaction-validation.js';
 
-const SAFE_ID = /^[A-Za-z0-9:_-]{1,100}$/;
+// The fallback ID generated without crypto.randomUUID includes a decimal point.
+const SAFE_ID = /^[A-Za-z0-9:._-]{1,100}$/;
 const BACKUP_BUDGET_BUCKETS = new Set(['NEED', 'WANT']);
 const BACKUP_BUDGET_MODES = new Set(['RECURRING', 'REPLACEMENT']);
 const BACKUP_BUDGET_FREQUENCIES = new Set(['DAILY', 'WEEKLY', 'MONTHLY', 'BIMONTHLY', 'QUARTERLY', 'SEMIANNUAL', 'ANNUAL', 'EVERY_N_MONTHS', 'EVERY_N_YEARS']);
@@ -9,11 +10,15 @@ const BACKUP_BUDGET_FREQUENCIES = new Set(['DAILY', 'WEEKLY', 'MONTHLY', 'BIMONT
 function isPlainObject(value) { return Boolean(value) && typeof value === 'object' && !Array.isArray(value); }
 function isFiniteNumber(value) { return Number.isFinite(Number(value)); }
 
+function isSafeId(value) {
+  return (typeof value === 'string' || Number.isSafeInteger(value)) && SAFE_ID.test(value);
+}
+
 function assertRecordIds(records, label) {
   const ids = new Set();
   records.forEach((record, index) => {
     if (!isPlainObject(record) || !String(record.id || '').trim()) throw Error(`${label}第 ${index + 1} 筆缺少 id`);
-    if (!SAFE_ID.test(record.id)) throw Error(`${label}第 ${index + 1} 筆的 id 格式不安全`);
+    if (!isSafeId(record.id)) throw Error(`${label}第 ${index + 1} 筆的 id 格式不安全`);
     if (ids.has(record.id)) throw Error(`${label}包含重複 id：${record.id}`);
     ids.add(record.id);
   });
@@ -25,7 +30,7 @@ export function validateBackupPayload(data, expectedSchemaVersion, acquisitionTy
   assertRecordIds(data.transactions, '交易紀錄');
   assertRecordIds(data.budgetPlans, '退休計畫');
   assertRecordIds(data.budgetItems, '退休預算');
-  if (data.settings.id != null && !SAFE_ID.test(data.settings.id)) throw Error('設定 id 格式不安全');
+  if (data.settings.id != null && !isSafeId(data.settings.id)) throw Error('設定 id 格式不安全');
   data.transactions.forEach((transaction, index) => {
     const prefix = `交易紀錄第 ${index + 1} 筆`;
     const invalid = validateTransactionFields(transaction, { acquisitionTypes });

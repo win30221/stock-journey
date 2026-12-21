@@ -36,3 +36,29 @@ test('exact Chinese stock name resolves to the stored stock symbol', async () =>
   assert.equal(resolveStockQuery(catalog,'00878').name, '國泰永續高股息');
   assert.equal(resolveStockQuery(catalog,'國泰'), null);
 });
+
+test('indexed suggestions preserve all six match priorities and numeric ordering without mutating input', async () => {
+  const { createStockCatalogIndex, searchStockCatalog } = await import('../frontend/js/domain/stock-catalog.js');
+  const catalog = Object.freeze([
+    { symbol:'10', name:'AB' },
+    { symbol:'2', name:'a b' },
+    { symbol:'AB10', name:'AB 起頭' },
+    { symbol:'AB2', name:'其他' },
+    { symbol:'51', name:'AB 開頭' },
+    { symbol:'42AB', name:'國際AB' },
+    { symbol:'22', name:'國際AB' },
+    { symbol:'AB', name:'精確代碼' },
+    { symbol:'23', name:'國際AB' },
+  ]);
+  const index = createStockCatalogIndex(catalog);
+  const query = ' a　B ';
+  const expected = ['AB', '2', '10', 'AB2', 'AB10', '51', '42AB', '22'];
+  assert.deepEqual(index.suggestions(query).map(row => row.symbol), expected);
+  assert.deepEqual(searchStockCatalog(catalog, query).map(row => row.symbol), expected);
+  assert.deepEqual(index.suggestions(query, 3).map(row => row.symbol), expected.slice(0, 3));
+  assert.equal(index.resolve(query), catalog[7], 'exact symbol takes priority over names');
+  assert.equal(index.resolve('國際 ab'), catalog[5], 'duplicate names resolve to the first catalog row');
+  assert.equal(index.resolve('國際'), null);
+  assert.equal(index.resolve('  '), null);
+  assert.deepEqual(index.suggestions('  '), []);
+});

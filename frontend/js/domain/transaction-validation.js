@@ -13,7 +13,7 @@ export function isIsoCalendarDate(value) {
 export function validateTransactionFields(row, { acquisitionTypes = Object.keys(ACQUISITIONS) } = {}) {
   if (!isIsoCalendarDate(row.date)) return { field:'date', code:'invalidDate' };
   if (!acquisitionTypes.includes(row.acquisitionType)) return { field:'acquisitionType', code:'invalidAcquisitionType' };
-  if (!TRANSACTION_SYMBOL_PATTERN.test(row.symbol || '')) return { field:'symbol', code:'invalidSymbol' };
+  if (typeof row.symbol !== 'string' || !TRANSACTION_SYMBOL_PATTERN.test(row.symbol)) return { field:'symbol', code:'invalidSymbol' };
   const quantity = Number(row.quantity), price = Number(row.price), fee = Number(row.fee);
   if (!(Number.isFinite(quantity) && Number.isInteger(quantity) && quantity >= 1)) return { field:'quantity', code:'invalidQuantity' };
   if (row.acquisitionType !== 'STOCK_DIVIDEND' && !(Number.isFinite(price) && price > 0)) return { field:'price', code:'invalidPrice' };

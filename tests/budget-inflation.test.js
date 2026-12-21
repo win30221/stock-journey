@@ -2,6 +2,40 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const {createAppFixture} = require('./support/app-fixture.cjs');
 
+test('exact dividend and withdrawal coverage survives percent conversion without masking a real deficit', async () => {
+  const { calculateRetirementProjection } = await import('../frontend/js/domain/retirement.js');
+  const plan = {
+    currentMonth:'2026-09', birthMonth:'1986-09', autoRetirementAge:true, currentAssets:12_000_000,
+    currentMonthlyExpense:28_000, annualReturnRate:2.8 / 100, dividendYield:2.8 / 100, withdrawalRate:0,
+  };
+  const covered = calculateRetirementProjection(plan);
+  assert.equal(covered.targetAge, 40);
+  assert.equal(covered.onTime, true);
+  assert.equal(covered.requiredMonthlyContribution, 0);
+  assert.equal(covered.depletedAge, null);
+  assert.ok(covered.series.every(row => row.annualWithdrawal === 0 && row.shortfall === 0));
+
+  const mixed = calculateRetirementProjection({
+    ...plan, annualReturnRate:3.8 / 100, withdrawalRate:1 / 100, currentMonthlyExpense:38_000,
+  });
+  assert.equal(mixed.targetAge, 40);
+  assert.equal(mixed.series[1].fundedWithdrawal, 120_000);
+  assert.ok(mixed.series.every(row => row.shortfall === 0));
+
+  const short = calculateRetirementProjection({ ...plan, currentAssets:plan.currentAssets - 0.01 });
+  assert.equal(short.targetAge, 41);
+  const fixed = calculateRetirementProjection({ ...plan, autoRetirementAge:false, targetAge:45 });
+  assert.equal(fixed.achievedAge, 40);
+
+  const underfunded = calculateRetirementProjection({
+    ...plan, autoRetirementAge:false, targetAge:41, currentAssets:plan.currentAssets - 0.01,
+    annualReturnRate:0, dividendYield:0, withdrawalRate:2.8 / 100,
+  });
+  assert.equal(underfunded.onTime, false);
+  assert.equal(underfunded.depletedAge, 42);
+  assert.ok(underfunded.series[2].shortfall > 0 && underfunded.series[2].shortfall < 0.001);
+});
+
 test('shared inflation and per-expense opt-out apply to current and future budgets', async () => {
   const {calculateBudgetSummaryAt,calculateRetirementProjection} = await import('../frontend/js/domain/retirement.js');
   const plan = {selectedTarget:'NEEDS_AND_WANTS',bufferRateBps:0};

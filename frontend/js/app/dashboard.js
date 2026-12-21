@@ -45,7 +45,7 @@ const overviewTrend = createAssetTrendChart({
   getSettings:() => settings, getDate:today, getState:() => trendState,
   getMount:() => document.querySelector('#trendChartMount'),
 });
-let holdingTrend = null, holdingTrendTrigger = null, refreshHoldingTrend = null;
+let holdingTrend = null, refreshHoldingTrend = null, holdingsNeedRefresh = false;
 let holdingsAscending = false;
 let dividendFilters = {};
 let budgetAnnualView = false, budgetListFilter = '';
@@ -97,6 +97,7 @@ async function saveMarketSyncState(patch) {
 let accountStore = null;
 let accountMenuCleanup = null;
 let logoutInProgress = false;
+let logoutWriteError = null;
 let projectionInvalid = false;
 const projectionControls = new WeakMap();
 let accountSaveState = { state:'ready', error:null };
@@ -195,10 +196,14 @@ async function replaceDataSafely(action, { discardSettings = true } = {}) {
     scheduleMarketSyncCheck();
   }
 }
-let transactionModalReturnId = null;
 let mobileNavigationCleanup = null;
 
-function marketTargetDate(now = new Date(), tradingDates = marketTradingDates) { return resolveMarketTargetDate(now, tradingDates); }
+// The Taipei trading cutoff is minute-aligned. A refreshed calendar replaces the array.
+const targetForMinute = memoizeLatest((minute, dates) =>
+  resolveMarketTargetDate(new Date(minute * 60000), dates));
+function marketTargetDate(now = new Date(), tradingDates = marketTradingDates) {
+  return targetForMinute(Math.floor(now.getTime() / 60000), tradingDates);
+}
 function canonicaliseRoute() {
   page = pageFromHash(globalThis.location?.hash);
   const expectedHash = hashForPage(page);
@@ -315,7 +320,24 @@ function portfolioSnapshot() {
   return readPortfolioSnapshot(transactions, marketCaches, settings.dividendDateBasis, today(), marketTargetDate());
 }
 function grouped() { return portfolioSnapshot().holdings; }
-function cacheFor(symbol) { return marketCaches.find(c => c.symbol === symbol); }
+const indexMarketCaches = memoizeLatest(caches => new Map(caches.map(cache => [cache.symbol, cache])));
+function cacheFor(symbol) {
+  return indexMarketCaches(marketCaches).get(symbol);
+}
+
+const transactionsBySymbol = memoizeLatest(records => {
+  const groups = new Map();
+  for (const row of records) {
+    let group = groups.get(row.symbol);
+    if (!group) {
+      group = { rows:[], firstDate:row.date };
+      groups.set(row.symbol, group);
+    }
+    group.rows.push(row);
+    if (row.date < group.firstDate) group.firstDate = row.date;
+  }
+  return groups;
+});
 function marketCacheDisplayRows(summary = marketSyncSummary()) {
   const heldSymbols=new Set(summary.symbols);
   return [...marketCaches].map(cache=>{
@@ -328,7 +350,9 @@ function lastPrice(symbol) {
   return Object.hasOwn(prices, symbol) ? prices[symbol] : null;
 }
 function latestMarketDate() { return portfolioSnapshot().latestMarketDate; }
-function earliestTransactionDate(symbol) { return transactions.filter(row=>row.symbol===symbol).reduce((first,row)=>!first||row.date<first?row.date:first,null); }
+function earliestTransactionDate(symbol) {
+  return transactionsBySymbol(transactions).get(symbol)?.firstDate ?? null;
+}
 function retryAvailable(cache, now = new Date()) { return !cache?.retryAfter || new Date(cache.retryAfter)<=now; }
 function isMarketAutoSyncPaused(now = new Date()) { return Boolean(marketSyncState().marketAutoSyncPausedUntil)&&new Date(marketSyncState().marketAutoSyncPausedUntil)>now; }
 function symbolNeedsMarketSync(symbol, target = marketTargetDate(), now = new Date()) {
@@ -340,8 +364,14 @@ function symbolNeedsMarketSync(symbol, target = marketTargetDate(), now = new Da
   return Boolean(cache.syncErrors?.length) && retryAvailable(cache,now);
 }
 function marketSyncSummary(now = new Date()) {
-  const symbols=[...new Set(transactions.map(row=>row.symbol))], target=marketTargetDate(now), waiting=isWaitingForTodayClose(now);
-  const rows=symbols.map(symbol=>{const cache=cacheFor(symbol),hasPrice=Boolean(lastMarketDate(cache)),priceReady=hasPrice&&lastMarketDate(cache)>=target&&Boolean(checkedThrough(cache,'price'))&&checkedThrough(cache,'price')>=target,dividendReady=Boolean(checkedThrough(cache,'dividend'))&&checkedThrough(cache,'dividend')>=target&&splitCoverageComplete(cache,target);return {symbol,cache,hasPrice,priceReady,dividendReady,errors:cache?.syncErrors||[]};});
+  const symbols=[...transactionsBySymbol(transactions).keys()], target=marketTargetDate(now), waiting=isWaitingForTodayClose(now);
+  const rows = symbols.map(symbol => {
+    const cache = cacheFor(symbol);
+    const last = lastMarketDate(cache);
+    const priceReady = Boolean(last && last >= target && (cache.priceCheckedThrough || last) >= target);
+    const dividendReady = Boolean(cache?.dividendCheckedThrough >= target && splitCoverageComplete(cache, target));
+    return { symbol, cache, hasPrice:Boolean(last), priceReady, dividendReady, errors:cache?.syncErrors || [] };
+  });
   const priceCount=rows.filter(row=>row.hasPrice).length, readyCount=rows.filter(row=>row.priceReady&&row.dividendReady&&!row.errors.length).length, errorCount=rows.filter(row=>row.errors.length).length;
   const state=marketSyncInProgress?'SYNCING':!symbols.length?'EMPTY':errorCount?'PARTIAL':readyCount===symbols.length?(waiting?'WAITING_FOR_CLOSE':'READY'):priceCount?'STALE':'PENDING';
   return {symbols,rows,target,waiting,priceCount,readyCount,errorCount,state,latestDate:latestMarketDate()};
@@ -407,7 +437,11 @@ async function maybeAutoSyncMarket() {
   finally { autoSyncInProgress = false; }
 }
 function refreshMarketView() {
-  if (holdingTrend) { refreshHoldingTrend(); return; }
+  if (holdingTrend) {
+    holdingsNeedRefresh = true;
+    refreshHoldingTrend();
+    return;
+  }
   if (page === 'stock-comparison') return;
   if(page==='retirement-calculator'){
     const assetAmount = document.querySelector('#projectionAssetAmount');
@@ -449,6 +483,18 @@ function refreshMarketView() {
   }
   render();
 }
+function refreshSyncProgress() {
+  const status = document.querySelector('.market-as-of');
+  if (status) status.textContent = '市場資料：' + syncProgress;
+  const empty = document.querySelector('.market-empty-panel .market-empty');
+  if (empty) empty.textContent = syncProgress;
+  const button = document.querySelector('#marketSync');
+  if (button) {
+    button.setAttribute('aria-label', syncProgress);
+    button.querySelector('span').textContent = syncProgress;
+  }
+}
+
 async function syncMarket(options = {}) {
   if (isCloudMode() && !cloudUser) return;
   if (dataMaintenance || marketTask.busy) return;
@@ -462,12 +508,11 @@ async function syncMarket(options = {}) {
       marketSyncInProgress=true;
       await ensureMarketCalendar(task.signal);
       task.check();
-      const target=marketTargetDate(),allSymbols=[...new Set(transactions.map(row=>row.symbol))];
+      const target=marketTargetDate(),allSymbols=[...transactionsBySymbol(transactions).keys()];
       const symbols=automatic?allSymbols.filter(symbol=>symbolNeedsMarketSync(symbol,target)):allSymbols;
       if(!symbols.length)return;
       if(!automatic && marketSyncState().marketAutoSyncPausedUntil) await saveMarketSyncState({marketAutoSyncPausedUntil:null});
       task.check();
-      let completed=0;
       const failures=[];
       syncProgress=`市場資料更新中：0 / ${symbols.length}`;
       refreshMarketView();
@@ -481,10 +526,7 @@ async function syncMarket(options = {}) {
       try { splitRows = await fetchFinMindData('TaiwanStockSplitPrice', null, null, target, { signal:task.signal }); }
       catch (error) { task.check(); splitFailure = error.message; }
       task.check();
-      for(const symbol of symbols) {
-        task.check();
-        syncProgress=`市場資料更新中：${completed + 1} / ${symbols.length}（${symbol}）`;
-        refreshMarketView();
+      async function prepareMarketCache(symbol) {
         const plan=marketSyncPlan(symbol,target,!automatic),existing=plan.cache,attemptedAt=new Date().toISOString();
         const [priceResult,dividendResult]=await Promise.allSettled([
           plan.priceNeeded?fetchFinMindData('TaiwanStockPrice',symbol,plan.priceStart,target,{signal:task.signal}):Promise.resolve(null),
@@ -526,13 +568,40 @@ async function syncMarket(options = {}) {
         const retryAfter = !failedParts.length ? null : onlyMissingTargetPrice
           ? missingPriceRetryAfter(target, retryCount)
           : new Date(Date.now()+Math.min(60,MARKET_RETRY_BASE_MINUTES*2**Math.max(0,retryCount-1))*60000).toISOString();
-        const next={...existing,id:`finmind:${symbol}`,symbol,prices,dividends,splits,splitCheckedThrough,splitError,name:info.stock_name||existing.name||null,securityType:info.type||existing.securityType||null,source:'FINMIND',dividendSchemaVersion:plan.dividendNeeded && dividendResult.status === 'fulfilled' ? DIVIDEND_CACHE_VERSION : existing.dividendSchemaVersion,priceCoverageFrom,priceCheckedThrough,dividendCoverageFrom,dividendCheckedThrough,lastAttemptAt:attemptedAt,lastSuccessAt:failedParts.length?existing.lastSuccessAt||null:attemptedAt,syncedAt:failedParts.length?existing.syncedAt||null:attemptedAt,syncStatus:failedParts.length?(prices.length?'PARTIAL':'ERROR'):'READY',syncErrors:failedParts,retryCount,retryAfter};
+        return {
+          ...existing, id:`finmind:${symbol}`, symbol, prices, dividends, splits, splitCheckedThrough, splitError,
+          name:info.stock_name || existing.name || null, securityType:info.type || existing.securityType || null,
+          source:'FINMIND',
+          dividendSchemaVersion:plan.dividendNeeded && dividendResult.status === 'fulfilled'
+            ? DIVIDEND_CACHE_VERSION : existing.dividendSchemaVersion,
+          priceCoverageFrom, priceCheckedThrough, dividendCoverageFrom, dividendCheckedThrough,
+          lastAttemptAt:attemptedAt,
+          lastSuccessAt:failedParts.length ? existing.lastSuccessAt || null : attemptedAt,
+          syncedAt:failedParts.length ? existing.syncedAt || null : attemptedAt,
+          syncStatus:failedParts.length ? (prices.length ? 'PARTIAL' : 'ERROR') : 'READY',
+          syncErrors:failedParts, retryCount, retryAfter,
+        };
+      }
+
+      // At most four FinMind requests at once. Settle the whole batch before
+      // committing, so cancellation cannot leave a writer running after reset.
+      const batchSize = 2;
+      for (let i = 0; i < symbols.length; i += batchSize) {
         task.check();
-        await marketCacheRepository.save(next);
+        const batch = symbols.slice(i, i + batchSize);
+        syncProgress = `市場資料更新中：${i + batch.length} / ${symbols.length}（${batch.join('、')}）`;
+        refreshSyncProgress();
+        const results = await Promise.allSettled(batch.map(prepareMarketCache));
         task.check();
-        marketCaches=[...marketCaches.filter(row=>row.symbol!==symbol),next];
-        if(failedParts.length)failures.push(`${symbol}（${failedParts.join('；')}）`);
-        completed++;
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+        const updates = results.map(result => result.value);
+        await marketCacheRepository.saveMany(updates);
+        task.check();
+        marketCaches = [...marketCaches.filter(row => !batch.includes(row.symbol)), ...updates];
+        for (const { symbol, syncErrors } of updates) {
+          if (syncErrors.length) failures.push(`${symbol}（${syncErrors.join('；')}）`);
+        }
       }
       task.check();
       await saveMarketSyncState({marketAutoSyncPausedUntil:null,lastMarketSyncAttemptDate:today(),lastSuccessfulMarketSyncDate:failures.length?marketSyncState().lastSuccessfulMarketSyncDate:today()});
@@ -569,12 +638,18 @@ function currentAnnualBudget(item) { return calculateBudgetSummaryAt({selectedTa
 function budgetSummary(asOfMonth = currentYearMonth(), plan = budgetPlan()) { return calculateBudgetSummaryAt(plan, budgetItems, { inflationRate:Number(settings.retirementInflationRate)/100, asOfMonth, fallbackBaseMonth:currentYearMonth() }); }
 function currentMonthlyTarget() { return budgetSummary().targetMonthly; }
 function projectionMonthlyContribution() { return normaliseProjectionSetting(settings.retirementMonthlyContribution,0,0,10000000); }
+// Data attributes are strings. Legacy numeric keys must remain distinct from
+// string keys such as "42". A valid string ID never starts with "#".
+function recordKey(id) {
+  return typeof id === 'number' ? '#' + id : id;
+}
+
 function budgetItemCard(item, index, total) {
   const annual = currentAnnualBudget(item);
   const cadence = item.calculationMode === 'REPLACEMENT' ? `每 ${item.replacementCycleYears} 年汰換`
     : item.frequency === 'EVERY_N_MONTHS' ? `每 ${item.intervalCount} 個月`
     : item.frequency === 'EVERY_N_YEARS' ? `每 ${item.intervalCount} 年` : BUDGET_FREQUENCIES[item.frequency];
-  const safeId = escapeHtml(item.id);
+  const safeId = escapeHtml(recordKey(item.id));
   const itemName = escapeHtml(item.name);
   const inactive = item.isActive === false;
   const toggleLabel = inactive ? '啟用' : '停用';
@@ -624,7 +699,7 @@ function budgetGoalSettingsPanel(summary=budgetSummary(), plan=budgetPlan()) {
     <div class="settings-preference-grid"><div class="buffer-setting budget-target-setting"><label for="budgetTargetMode">覆蓋率比較基準</label><small id="budgetTargetHint">${budgetTargetHint(summary)}</small><select aria-describedby="budgetTargetHint" id="budgetTargetMode"><option value="NEEDS_AND_WANTS" ${selectedIdeal?'selected':''}>理想生活線（需要＋想要）</option><option value="NEEDS_ONLY" ${!selectedIdeal?'selected':''}>最低生活線（只算需要）</option></select></div><div class="buffer-setting"><b>安全緩衝率</b><small>為漏項與價格波動預留空間。</small><div class="buffer-controls" role="group" aria-label="安全緩衝率">${[0,5,10,15].map(rate=>`<button type="button" data-buffer-rate="${rate}" class="${bufferRate===rate?'active':''}" aria-pressed="${bufferRate===rate}">${rate}%</button>`).join('')}<label>自訂 <input id="customBufferRate" type="number" min="0" max="50" step="1" inputmode="numeric" value="${bufferRate}" aria-label="自訂安全緩衝率" />%</label></div></div><div class="buffer-setting budget-inflation-setting" tabindex="-1"><div class="budget-inflation-copy"><label for="budgetInflationRate">年通膨率</label><small>${budgetEditorOpen?'請先完成或取消項目編輯。':'依各項支出的設定換算幣值，與退休試算共用。'}</small></div><div class="budget-inflation-controls"><input id="budgetInflationRate" name="inflationRate" type="number" min="0" max="10" step="any" inputmode="decimal" required value="${escapeHtml(settings.retirementInflationRate)}" ${budgetEditorOpen?'disabled':''} /><span>%</span></div></div></div></details>`;
 }
 function budgetEditor() {
-  return renderBudgetEditor({ existing:budgetItems.find(item => item.id === budgetEditId), draft:budgetDraft, asOfMonth:currentYearMonth() });
+  return renderBudgetEditor({ existing:budgetItems.find(item => recordKey(item.id) === budgetEditId), draft:budgetDraft, asOfMonth:currentYearMonth() });
 }
 function budgetEmptyState() {
   const shortcut = (item, index) => `<button class="suggestion" type="button" data-budget-suggestion="${index}"><b>${item.name}</b><span aria-hidden="true">＋</span></button>`;
@@ -907,6 +982,7 @@ function render() {
     transactionEditId = formDrafts.get('transactionForm').recordId;
     transactionModalOpen = true;
   }
+  disposeHoldingTrend(false);
   accountMenuCleanup?.();
   accountMenuCleanup = null;
   document.body?.classList.remove('mobile-nav-open');
@@ -927,6 +1003,8 @@ function accountSaveLabel() {
 }
 
 function updateAccountSaveState(next) {
+  // A later successful save can replace the status before logout finishes waiting.
+  if (logoutInProgress && next !== accountSaveState && next.error) logoutWriteError ??= next.error;
   accountSaveState = next;
   const status = document.querySelector('#accountSaveStatus');
   if (status) {
@@ -986,8 +1064,9 @@ function bindAccountControls() {
 }
 function splitDataNotice() {
   if (['stock-comparison', 'settings', 'budget'].includes(page) || !transactions.length) return '';
-  const symbols = [...new Set(transactions.map(row => row.symbol))];
-  const missing = symbols.filter(symbol => !splitCoverageComplete(cacheFor(symbol), marketTargetDate()));
+  const symbols = [...transactionsBySymbol(transactions).keys()];
+  const target = marketTargetDate();
+  const missing = symbols.filter(symbol => !splitCoverageComplete(cacheFor(symbol), target));
   const hasEvents = symbols.some(symbol => cacheFor(symbol)?.splits?.length);
   if (missing.length) return `<div class="split-warning" role="status"><b>分割資料尚未完整確認</b><p>${missing.map(escapeHtml).join('、')} 的股數、市值、損益、股息與退休試算暫供參考；請同步市場資料。已知分割仍會套用。</p></div>`;
   if (!hasEvents) return '';
@@ -1440,9 +1519,11 @@ function repaintTrend() { overviewTrend.repaint(); }
 
 function holdingTrendSummary(selected) {
   const stockSymbol = selected[0].symbol;
-  const currentRows = selected.filter(row => row.date <= today());
+  const asOfDate = today();
+  const cache = cacheFor(stockSymbol);
+  const currentRows = selected.filter(row => row.date <= asOfDate);
   const totalCost = currentRows.reduce((sum, row) => sum + cost(row), 0);
-  const quantity = currentRows.reduce((sum, row) => sum + adjustedTransactionQuantity(row), 0);
+  const quantity = currentRows.reduce((sum, row) => sum + splitAdjustedQuantity(row, cache?.splits, asOfDate), 0);
   const price = lastPrice(stockSymbol);
   const market = price ? quantity * Number(price.close) : totalCost;
   const result = market - totalCost;
@@ -1452,24 +1533,31 @@ function holdingTrendSummary(selected) {
     + '<div><span>目前市值' + (!price ? '（成本估算）' : '') + '</span><strong>' + fmt(market) + '</strong></div>'
     + '<div class="holding-trend-return"><span>帳面損益</span><strong class="' + returnClass + '">' + (!price ? '資料不足' : fmtSignedMoney(result)) + '</strong><small class="' + returnClass + '">' + (price ? fmtReturnPercentDetail(totalCost ? result / totalCost * 100 : null) : '') + '</small></div></div>'
     + (price ? '<p class="holding-trend-as-of">最新報價：' + escapeHtml(price.date) + '</p>' : '')
-    + (selected.some(row => !splitCoverageComplete(cacheFor(row.symbol), marketTargetDate()))
+    + (!splitCoverageComplete(cache, marketTargetDate())
       ? '<p class="holding-trend-warning" role="status">分割資料尚未完整確認，股數與損益暫供參考；請同步市場資料。</p>' : '');
 }
-function closeHoldingTrend() {
+function disposeHoldingTrend(restoreFocus) {
   if (!holdingTrend) return;
+  holdingsNeedRefresh = false;
   holdingTrend.dispose();
   holdingTrend = null;
   refreshHoldingTrend = null;
-  clearDialogFocus({ restoreFocus:true });
+  clearDialogFocus({ restoreFocus });
   document.querySelector('#holdingTrendBackdrop')?.remove();
 }
+function closeHoldingTrend() {
+  const refresh = holdingsNeedRefresh;
+  disposeHoldingTrend(true);
+  if (refresh && page === 'transactions') render();
+}
 function openHoldingTrend(trigger) {
-  closeHoldingTrend();
+  disposeHoldingTrend(false);
   const transactionId = trigger.dataset.trendTransaction;
   const symbol = trigger.dataset.trendSymbol;
-  const selected = transactions.filter(row => transactionId ? row.id === transactionId : row.symbol === symbol);
+  const selected = transactionId
+    ? transactions.filter(row => recordKey(row.id) === transactionId)
+    : transactionsBySymbol(transactions).get(symbol)?.rows || [];
   if (!selected.length) return;
-  holdingTrendTrigger = trigger;
   const stockSymbol = selected[0].symbol;
   const name = cacheFor(stockSymbol)?.name || '';
   const title = stockSymbol + (name ? ' · ' + name : '') + (transactionId ? ' 單筆交易走勢' : ' 持股走勢');
@@ -1508,27 +1596,31 @@ function openHoldingTrend(trigger) {
   bindDialogFocus(backdrop.querySelector('[role="dialog"]'), {
     onClose:closeHoldingTrend, initialFocus:'[data-close-holding-trend]',
     returnFocus:() => {
-      if (holdingTrendTrigger?.isConnected) holdingTrendTrigger.focus({ preventScroll:true });
+      const buttons = document.querySelectorAll('[data-trend-symbol], [data-trend-transaction]');
+      const target = trigger.isConnected ? trigger : [...buttons].find(button => transactionId
+        ? button.dataset.trendTransaction === transactionId : button.dataset.trendSymbol === symbol);
+      target?.focus({ preventScroll:true });
     },
   });
 }
 
 function emptyState() { return `<section class="empty"><div class="empty-icon" aria-hidden="true"></div><p class="eyebrow">從第一筆紀錄開始</p><h2>建立你的退休現金流地圖</h2><p>匯入 CSV 交易紀錄後，系統會在此瀏覽器計算持股、成本與退休進度。</p><div><button class="primary" id="emptyImport">匯入 CSV</button><a class="secondary download-link" href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></div><small>範例含 11 筆交易，支援自行買進、定期定額、股息再投入與配股</small></section>`; }
-function adjustedTransactionQuantity(transaction) {
-  return splitAdjustedQuantity(transaction, cacheFor(transaction.symbol)?.splits, today());
-}
 function transactionGroups() {
-  return [...new Set(transactions.map(t => t.symbol))].sort().map(symbol => {
-    const rows = transactions.filter(t => t.symbol === symbol).sort((a,b) => b.date.localeCompare(a.date));
-    const quantity = rows.reduce((sum,t) => sum + adjustedTransactionQuantity(t), 0);
-    const totalCost = rows.filter(t => t.date <= today()).reduce((sum,t) => sum + cost(t), 0);
-    return { symbol, rows, quantity, totalCost, averageCost: quantity ? totalCost / quantity : null };
+  const { metrics, pricesBySymbol } = portfolioSnapshot();
+  const holdings = new Map(metrics.holdings.map(holding => [holding.symbol, holding]));
+  // Include future-only groups so their planned purchases can still be edited.
+  return [...transactionsBySymbol(transactions)].map(([symbol, {rows}]) => {
+    const holding = holdings.get(symbol);
+    return {
+      symbol, rows, quantity:holding?.qty ?? 0, totalCost:holding?.acquisition ?? 0,
+      averageCost:holding?.avg ?? null, latest:Object.hasOwn(pricesBySymbol, symbol) ? pricesBySymbol[symbol] : null,
+    };
   });
 }
-function transactionReturn(transaction) {
-  const latest = lastPrice(transaction.symbol);
+function transactionReturn(transaction, latest = lastPrice(transaction.symbol),
+  quantity = splitAdjustedQuantity(transaction, cacheFor(transaction.symbol)?.splits, today())) {
   if (!latest) return { amount:null, percent:null };
-  return calculateUnrealizedReturn({ quantity:adjustedTransactionQuantity(transaction), cost:cost(transaction), currentPrice:latest.close });
+  return calculateUnrealizedReturn({ quantity, cost:cost(transaction), currentPrice:latest.close });
 }
 function fmtReturnPercent(value) {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -1538,7 +1630,7 @@ function fmtReturnPercentDetail(value) {
   return value == null || !Number.isFinite(value) ? '—' : `（${fmtReturnPercent(value)}）`;
 }
 function groupReturn(group) {
-  const latest = lastPrice(group.symbol);
+  const { latest } = group;
   if (!latest) return { amount:null, percent:null };
   return calculateUnrealizedReturn({ quantity:group.quantity, cost:group.totalCost, currentPrice:latest.close });
 }
@@ -1558,7 +1650,8 @@ function holdingName(symbol) {
   return cache?.name || cache?.stockName || '';
 }
 
-function holdingsSummary(allocation = holdingAllocation(metrics())) {
+const readHoldingAllocation = memoizeLatest(holdingAllocation);
+function holdingsSummary(allocation = readHoldingAllocation(metrics())) {
   const { holdings, market, acquisition } = metrics();
   const { priced } = allocation;
   const complete = holdings.length > 0 && priced === holdings.length;
@@ -1589,13 +1682,17 @@ function transactionActions(empty) {
   </div>`;
 }
 
-function transactionRow(t) {
-  const rowReturn = transactionReturn(t);
+function transactionRows(rows, latest, splits, asOfDate) {
+  return [...rows].sort((a, b) => b.date.localeCompare(a.date))
+    .map(row => transactionRow(row, latest, splitAdjustedQuantity(row, splits, asOfDate))).join('');
+}
+
+function transactionRow(t, latest, adjusted) {
+  const rowReturn = transactionReturn(t, latest, adjusted);
   const returnClass = returnTone(rowReturn.amount);
   const acquisition = escapeHtml(ACQUISITIONS[t.acquisitionType] || '持股');
   const label = `${escapeHtml(t.symbol)} 的${acquisition}紀錄`;
-  const id = escapeHtml(t.id);
-  const adjusted = adjustedTransactionQuantity(t);
+  const id = escapeHtml(recordKey(t.id));
   return `<tr>
     <td>${escapeHtml(t.date)}</td>
     <td><span class="tag">${acquisition}</span></td>
@@ -1621,7 +1718,7 @@ function transactionRow(t) {
 function holdingGroup(group, open, entry) {
   const symbol = escapeHtml(group.symbol);
   const name = holdingName(group.symbol);
-  const latest = lastPrice(group.symbol);
+  const { latest } = group;
   const unrealized = groupReturn(group);
   const change = returnTone(unrealized.amount);
   const adjusted = latest?.rawClose != null && Number(latest.rawClose) !== Number(latest.close);
@@ -1660,19 +1757,25 @@ function holdingGroup(group, open, entry) {
     <div class="group-table-wrap">
       <table aria-label="${symbol} 交易紀錄">
         <thead><tr><th>日期</th><th>取得方式</th><th>股數</th><th>成交價</th><th>手續費</th><th>成本</th><th>未實現損益</th><th>操作</th></tr></thead>
-        <tbody>${group.rows.map(transactionRow).join('')}</tbody>
+        <tbody>${open ? transactionRows(group.rows, latest, cacheFor(group.symbol)?.splits, today()) : ''}</tbody>
       </table>
     </div>
   </details>`;
 }
 
+function compareHoldings(a, b, allocation) {
+  const diff = (allocation.bySymbol.get(a)?.value ?? 0) - (allocation.bySymbol.get(b)?.value ?? 0);
+  return (holdingsAscending ? diff : -diff) || a.localeCompare(b);
+}
+
+function holdingsSortLabel(label) {
+  return label + '排序，目前由' + (holdingsAscending ? '小到大' : '大到小');
+}
+
 function transactionsPage() {
-  const allocation = holdingAllocation(metrics());
+  const allocation = readHoldingAllocation(metrics());
   const sortLabel = allocation.priced ? '市值' : '成本';
-  const groups = transactionGroups().sort((a,b) => {
-    const diff = (allocation.bySymbol.get(a.symbol)?.value ?? 0) - (allocation.bySymbol.get(b.symbol)?.value ?? 0);
-    return (holdingsAscending ? diff : -diff) || a.symbol.localeCompare(b.symbol);
-  });
+  const groups = transactionGroups().sort((a, b) => compareHoldings(a.symbol, b.symbol, allocation));
   const expanded = new Set([...document.querySelectorAll('.transaction-group[open]')].map(el => el.dataset.holding));
   const help = `<p class="transaction-import-help">可先請 AI 整理成標準 CSV，再匯入。${personalStorageLabel()}。
     <a href="./my-stock-transactions.csv" download="my-stock-transactions.csv">下載持股範例</a></p>`;
@@ -1687,7 +1790,7 @@ function transactionsPage() {
         </div>
         <div class="holdings-columns">
           <span>標的</span><span>收盤／均價</span><span>股數／成本</span>
-          <button type="button" data-sort-holdings aria-label="${sortLabel}排序，目前由${holdingsAscending ? '小到大' : '大到小'}">${sortLabel}${allocation.available ? '<span>／占比</span>' : ''} ${holdingsAscending ? '↑' : '↓'}</button>
+          <button type="button" data-sort-holdings aria-label="${holdingsSortLabel(sortLabel)}">${sortLabel}${allocation.available ? '<span>／占比</span>' : ''} <b data-sort-arrow>${holdingsAscending ? '↑' : '↓'}</b></button>
           <span>未實現損益</span>
         </div>
         <div class="transaction-groups">${groups.map(group =>
@@ -1708,7 +1811,7 @@ function transactionsPage() {
 
 function transactionModal() {
   if (!transactionModalOpen) return '';
-  const transaction=transactions.find(row=>row.id===transactionEditId),isEditing=Boolean(transaction),selectedType=transaction?.acquisitionType||'MANUAL_BUY';
+  const transaction=transactions.find(row => recordKey(row.id) === transactionEditId),isEditing=Boolean(transaction),selectedType=transaction?.acquisitionType||'MANUAL_BUY';
   return `<div class="modal-backdrop" id="transactionModalBackdrop"><section class="transaction-modal" role="dialog" aria-modal="true" aria-labelledby="transactionModalTitle"><div class="modal-header"><div><p class="eyebrow">${isEditing?'編輯紀錄':'手動新增'}</p><h2 id="transactionModalTitle">${isEditing?'編輯交易紀錄':'新增交易紀錄'}</h2></div><button class="modal-close" id="closeTransactionModal" aria-label="關閉">×</button></div><form id="transactionForm" novalidate><div class="form-error" id="transactionFormError" role="alert" tabindex="-1" hidden></div><div class="transaction-form-grid"><label>交易日期<input id="transactionDate" name="date" type="date" value="${escapeHtml(transaction?.date||today())}" required /></label><div class="transaction-field stock-combobox-field"><label for="transactionSymbol">股票代號或名稱</label><div class="stock-combobox"><input id="transactionSymbol" name="symbol" type="text" autocomplete="off" placeholder="例如：0050 或 元大台灣50" maxlength="30" value="${escapeHtml(transaction?.symbol||'')}" role="combobox" aria-autocomplete="list" aria-controls="transactionStockSuggestions" aria-expanded="false" aria-describedby="transactionStockHelp" required autofocus /><div class="stock-suggestions" id="transactionStockSuggestions" role="listbox" aria-label="符合的台灣股票" hidden></div></div><small id="transactionStockHelp" class="field-help">可輸入中文名稱或股票代號搜尋。</small></div><label>取得方式<select name="acquisitionType" id="transactionType">${Object.entries(ACQUISITIONS).map(([key,label])=>`<option value="${key}" ${key===selectedType?'selected':''}>${label}</option>`).join('')}</select></label><label>股數<input id="transactionQuantity" name="quantity" type="number" min="1" step="1" placeholder="例如：1000" value="${transaction?.quantity??''}" required /></label><label>成交價（元／股）<input name="price" id="transactionPrice" type="number" min="0" step="any" placeholder="例如：20.50" value="${transaction?.price??''}" required /></label><label>手續費（元）<input id="transactionFee" name="fee" type="number" min="0" step="any" value="${transaction?.fee??0}" required /></label></div><div class="transaction-cost-preview" role="status" aria-live="polite" aria-atomic="true"><div><span>預估總成本</span><strong id="transactionCostPreview">請填寫至少 1 股的股數與成交價</strong></div><small id="transactionCostFormula">股數 × 成交價 ＋ 手續費</small></div><div class="modal-actions"><button type="button" class="secondary" id="cancelTransaction">取消</button><button type="submit" class="primary" id="saveTransaction">${isEditing?'儲存變更':'儲存交易'}</button></div></form></section></div>`;
 }
 function aiImportPrompt() {
@@ -2089,7 +2192,7 @@ function marketSyncPanel(summary = marketSyncSummary()) {
         <button type="button" id="marketInfo" aria-expanded="${expanded}" aria-controls="marketSchedule">同步說明</button>
       </div>
       <button type="button" id="marketSync" aria-label="${escapeHtml(syncProgress || '重新整理全部市場資料')}" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ''}>
-        ${navIcon('market-data')}${escapeHtml(syncProgress || '重新整理')}
+        ${navIcon('market-data')}<span>${escapeHtml(syncProgress || '重新整理')}</span>
       </button>
     </div>
     ${summary.errorCount ? `<p class="market-retry" role="status">${summary.rows.filter(row => row.errors.length)
@@ -2182,7 +2285,7 @@ function mirrorBudgetAmount(source) {
 }
 function mirrorBudgetBaseMonth(source) { const recurring=document.querySelector('#budgetAmountBaseMonth'),replacement=document.querySelector('#budgetReplacementBaseMonth');if(!recurring||!replacement)return;if(source==='replacement')recurring.value=replacement.value;else replacement.value=recurring.value;updateBudgetPreview(); }
 function updateBudgetPreview() {
-  const form=document.querySelector('#budgetItemForm'); if(!form) return; const item=budgetItemFromForm(form), existing=budgetItems.find(row=>row.id===budgetEditId), annual=currentAnnualBudget({...item,amountBaseMonth:budgetItemBaseMonthForSave(item, existing, currentYearMonth())}), preview=document.querySelector('#budgetPreview'); if(preview)preview.textContent=`每年 ${fmt(annual)} · 每月 ${fmt(annual/12)}`;
+  const form=document.querySelector('#budgetItemForm'); if(!form) return; const item=budgetItemFromForm(form), existing=budgetItems.find(row => recordKey(row.id) === budgetEditId), annual=currentAnnualBudget({...item,amountBaseMonth:budgetItemBaseMonthForSave(item, existing, currentYearMonth())}), preview=document.querySelector('#budgetPreview'); if(preview)preview.textContent=`每年 ${fmt(annual)} · 每月 ${fmt(annual/12)}`;
   const mode=item.calculationMode==='REPLACEMENT', frequencyField=document.querySelector('#budgetFrequencyField'), intervalField=document.querySelector('#budgetIntervalField'), recurringFields=document.querySelector('#budgetRecurringFields'), replacementFields=document.querySelector('#budgetReplacementFields'), customMonths=item.frequency==='EVERY_N_MONTHS', customYears=item.frequency==='EVERY_N_YEARS';
   if(frequencyField)frequencyField.hidden=mode;if(recurringFields)recurringFields.hidden=mode;if(replacementFields)replacementFields.hidden=!mode;
   if(intervalField){intervalField.hidden=mode || !(customMonths||customYears);const label=intervalField.firstChild,hint=intervalField.querySelector('small');if(label?.nodeType===3)label.nodeValue=customMonths?'每隔幾個月？':'每隔幾年？';if(hint)hint.textContent=customMonths?'例如每 3 個月一次。':'例如每 2 年一次。';}
@@ -2196,7 +2299,7 @@ async function saveBudgetItem(event) {
   const errors = validateBudgetItem(item);
   if (errors.length) { showBudgetErrors(form, errors); return; }
   const now = new Date().toISOString();
-  const existing = budgetItems.find(row => row.id === budgetEditId);
+  const existing = budgetItems.find(row => recordKey(row.id) === budgetEditId);
   const sortOrder = existing?.bucket === item.bucket ? existing.sortOrder : budgetItems.filter(row => row.bucket === item.bucket).length;
   const record = {
     ...existing, ...item, id:existing?.id || uid(), planId:budgetPlan()?.id || 'default',
@@ -2303,14 +2406,14 @@ function closeBudgetEditor() {
 }
 function addBudgetSuggestion(index) { const suggestion=BUDGET_SUGGESTIONS[index];if(!suggestion)return;openBudgetEditor({bucket:'NEED',category:suggestion.category,name:suggestion.name,calculationMode:suggestion.category==='REPLACEMENT'?'REPLACEMENT':'RECURRING',occurrenceAmount:'',frequency:suggestion.frequency || 'ANNUAL',intervalCount:'1',replacementCycleYears:'4',amountBaseMonth:currentYearMonth(),note:''}); }
 async function deleteBudgetItem(id) {
-  const item = budgetItems.find(row => row.id === id);
+  const item = budgetItems.find(row => recordKey(row.id) === id);
   if (!item || !await confirmDestructive({
     title: `刪除「${item.name}」？`,
     description: '刪除後，這筆支出不再計入退休目標。',
     details: [`退休月現金流目標將減少 ${fmt(Math.max(0,budgetSummary().targetMonthly-calculateBudgetSummaryAt(budgetPlan(),budgetItems.filter(row=>row.id!==item.id),{inflationRate:Number(settings.retirementInflationRate)/100,asOfMonth:currentYearMonth(),fallbackBaseMonth:currentYearMonth()}).targetMonthly))}。`, '刪除後可在 10 秒內復原。'],
     confirmLabel: '刪除項目',
   })) return;
-  await budgetItemRepository.remove(id);
+  await budgetItemRepository.remove(item.id);
   budgetUndoItem = item;
   clearTimeout(budgetUndoTimer);
   budgetUndoTimer = setTimeout(() => { budgetUndoItem = null; if (page === 'budget') render(); }, 10000);
@@ -2330,7 +2433,7 @@ async function restoreBudgetItem() {
 }
 async function moveBudgetItem(id, direction, bucket) {
   const visible=orderedBudgetItems(budgetItems).filter(item=>item.bucket===bucket);
-  const currentIndex=visible.findIndex(item=>item.id===id), targetIndex=currentIndex+(direction==='up'?-1:1);
+  const currentIndex=visible.findIndex(item => recordKey(item.id) === id), targetIndex=currentIndex+(direction==='up'?-1:1);
   if(currentIndex<0 || targetIndex<0 || targetIndex>=visible.length)return;
   const current=visible[currentIndex]; [visible[currentIndex],visible[targetIndex]]=[visible[targetIndex],visible[currentIndex]];
   const nextById=new Map(visible.map((item,index)=>[item.id,{...item,sortOrder:index,updatedAt:new Date().toISOString()}]));
@@ -2348,7 +2451,7 @@ function stageTransactionsForUndo(rows) {
   clearTimeout(transactionUndoTimer);
   transactionUndoTimer = setTimeout(() => {
     transactionUndoRows = [];
-    if (page === 'transactions') render();
+    document.querySelector('#undoTransactionDelete')?.closest('.budget-undo')?.remove();
   }, 10000);
 }
 function clearUndoHistory() {
@@ -2458,7 +2561,22 @@ function bindBudgetPage() {
   });
   document.querySelectorAll('[data-budget-suggestion]').forEach(button=>button.addEventListener('click',()=>addBudgetSuggestion(Number(button.dataset.budgetSuggestion))));
   document.querySelector('#budgetItemForm')?.addEventListener('submit',uiAction(saveBudgetItem)); document.querySelectorAll('input[name="calculationMode"]').forEach(input=>input.addEventListener('change',updateBudgetPreview));document.querySelector('#budgetFrequency')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetCategory')?.addEventListener('change',updateBudgetPreview);document.querySelector('#budgetName')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetAmount')?.addEventListener('input',()=>mirrorBudgetAmount('recurring'));document.querySelector('#budgetReplacementAmount')?.addEventListener('input',()=>mirrorBudgetAmount('replacement'));document.querySelector('#budgetAmountBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('recurring'));document.querySelector('#budgetReplacementBaseMonth')?.addEventListener('input',()=>mirrorBudgetBaseMonth('replacement'));document.querySelector('#budgetInterval')?.addEventListener('input',updateBudgetPreview);document.querySelector('#budgetReplacementCycle')?.addEventListener('input',updateBudgetPreview);document.querySelector('#useReplacementMode')?.addEventListener('click',()=>{const mode = document.querySelector('#budgetModeReplacement'); mode.checked = true; mode.dispatchEvent(new Event('change', { bubbles:true }));});
-  updateBudgetPreview(); document.querySelector('#cancelBudgetEdit')?.addEventListener('click',closeBudgetEditor);document.querySelectorAll('[data-budget-edit]').forEach(button=>button.addEventListener('click',()=>openBudgetEditor(null,button.dataset.budgetEdit)));document.querySelectorAll('[data-budget-toggle]').forEach(button=>button.addEventListener('click',uiAction(async()=>{const item=budgetItems.find(row=>row.id===button.dataset.budgetToggle);if(!item)return;await budgetItemRepository.save({...item,isActive:item.isActive===false,updatedAt:new Date().toISOString()});await load();})));document.querySelectorAll('[data-budget-move]').forEach(button=>button.addEventListener('click',uiAction(()=>moveBudgetItem(button.dataset.budgetId,button.dataset.budgetMove,button.dataset.budgetBucket))));document.querySelectorAll('[data-budget-delete]').forEach(button=>button.addEventListener('click',uiAction(()=>deleteBudgetItem(button.dataset.budgetDelete))));document.querySelector('#undoBudgetDelete')?.addEventListener('click',uiAction(restoreBudgetItem));
+  updateBudgetPreview();
+  document.querySelector('#cancelBudgetEdit')?.addEventListener('click', closeBudgetEditor);
+  document.querySelectorAll('[data-budget-edit]').forEach(button => {
+    button.addEventListener('click', () => openBudgetEditor(null, button.dataset.budgetEdit));
+  });
+  document.querySelectorAll('[data-budget-toggle]').forEach(button => button.addEventListener('click', uiAction(async () => {
+    const item = budgetItems.find(row => recordKey(row.id) === button.dataset.budgetToggle);
+    if (!item) return;
+    await budgetItemRepository.save({...item, isActive:item.isActive === false, updatedAt:new Date().toISOString()});
+    await load();
+  })));
+  document.querySelectorAll('[data-budget-move]').forEach(button => button.addEventListener('click',
+    uiAction(() => moveBudgetItem(button.dataset.budgetId, button.dataset.budgetMove, button.dataset.budgetBucket))));
+  document.querySelectorAll('[data-budget-delete]').forEach(button => button.addEventListener('click',
+    uiAction(() => deleteBudgetItem(button.dataset.budgetDelete))));
+  document.querySelector('#undoBudgetDelete')?.addEventListener('click', uiAction(restoreBudgetItem));
 }
 function bindMobileNavigation() {
   mobileNavigationCleanup?.();
@@ -2666,19 +2784,62 @@ function bindOverviewBirthMonth() {
   form.addEventListener('input',()=>void update());
   form.addEventListener('submit',event=>{event.preventDefault();void update();});
 }
+function bindTransactionActions(scope) {
+  scope.querySelectorAll('[data-trend-symbol], [data-trend-transaction]').forEach(button => {
+    button.addEventListener('click', () => openHoldingTrend(button));
+  });
+  scope.querySelectorAll('[data-edit-transaction]').forEach(button => {
+    button.addEventListener('click', () => openTransactionModal(button.dataset.editTransaction));
+  });
+  scope.querySelectorAll('.delete').forEach(x => x.onclick = uiAction(async() => {
+    const transaction = transactions.find(row => recordKey(row.id) === x.dataset.id);
+    if (!transaction || !await confirmDestructive({title:'刪除這筆交易紀錄？',description:'這筆交易會從持股成本與退休試算中移除。',details:['刪除後可在 10 秒內復原。'],confirmLabel:'刪除交易'})) return;
+    await transactionRepository.remove(transaction.id);
+    stageTransactionsForUndo([transaction]);
+    await load();
+    toast('已刪除交易紀錄');
+  }));
+}
+
+function bindTransactionTables(panel) {
+  bindTransactionActions(panel);
+  const records = transactionsBySymbol(transactions);
+  const caches = indexMarketCaches(marketCaches);
+  const { pricesBySymbol } = portfolioSnapshot();
+  const asOfDate = today();
+  for (const group of panel.querySelectorAll('[data-holding]')) {
+    if (group.open) continue;
+    // Native toggle also covers keyboard activation and the allocation legend.
+    function populate() {
+      if (!group.open || !group.isConnected) return;
+      const symbol = group.dataset.holding;
+      const latest = Object.hasOwn(pricesBySymbol, symbol) ? pricesBySymbol[symbol] : null;
+      const body = group.querySelector('tbody');
+      body.innerHTML = transactionRows(records.get(symbol).rows, latest, caches.get(symbol)?.splits, asOfDate);
+      bindTransactionActions(body);
+      group.removeEventListener('toggle', populate);
+    }
+    group.addEventListener('toggle', populate);
+  }
+}
+
 function bind() {
   const holdingsPanel = document.querySelector('.holding-allocation')?.closest('.transactions-page');
   if (holdingsPanel) {
     bindHoldingAllocation(holdingsPanel);
-    holdingsPanel.querySelector('[data-sort-holdings]').addEventListener('click', () => {
+    bindTransactionTables(holdingsPanel);
+    const sort = holdingsPanel.querySelector('[data-sort-holdings]');
+    const allocation = readHoldingAllocation(metrics());
+    sort.addEventListener('click', () => {
       holdingsAscending = !holdingsAscending;
-      render();
-      document.querySelector('[data-sort-holdings]')?.focus({preventScroll:true});
+      const list = holdingsPanel.querySelector('.transaction-groups');
+      const groups = [...list.children].sort((a, b) => compareHoldings(a.dataset.holding, b.dataset.holding, allocation));
+      list.append(...groups);
+      sort.setAttribute('aria-label', holdingsSortLabel(allocation.priced ? '市值' : '成本'));
+      sort.querySelector('[data-sort-arrow]').textContent = holdingsAscending ? '↑' : '↓';
+      sort.focus({ preventScroll:true });
     });
   }
-  document.querySelectorAll('[data-trend-symbol], [data-trend-transaction]').forEach(button => {
-    button.addEventListener('click', () => openHoldingTrend(button));
-  });
   if (page === 'stock-comparison') comparisonPage.bind();
   if (page === 'settings') bindSettingsTabs();
   document.querySelectorAll('select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"])').forEach(control => {
@@ -2727,7 +2888,6 @@ function bind() {
   const closeAiGuide=()=>{ aiImportGuideOpen=false; render(); };
   document.querySelector('#closeAiImportGuide')?.addEventListener('click',closeAiGuide); document.querySelector('#closeAiImportCancel')?.addEventListener('click',closeAiGuide); document.querySelector('#aiImportBackdrop')?.addEventListener('click',event=>{ if(event.target===event.currentTarget) closeAiGuide(); }); document.querySelector('#copyAiImportPrompt')?.addEventListener('click',copyAiImportPrompt);
   document.querySelectorAll('[data-add-transaction]').forEach(button => button.addEventListener('click', openTransactionModal));
-  document.querySelectorAll('[data-edit-transaction]').forEach(button => button.addEventListener('click',()=>openTransactionModal(button.dataset.editTransaction)));
   document.querySelector('#closeTransactionModal')?.addEventListener('click', closeTransactionModal);
   document.querySelector('#cancelTransaction')?.addEventListener('click', closeTransactionModal);
   document.querySelector('#transactionModalBackdrop')?.addEventListener('click', event => { if (event.target === event.currentTarget) closeTransactionModal(); });
@@ -2735,31 +2895,16 @@ function bind() {
   document.querySelectorAll('#transactionForm input').forEach(input=>input.addEventListener('input',()=>{input.removeAttribute('aria-invalid');updateTransactionCostPreview();}));
   document.querySelector('#transactionForm')?.addEventListener('submit', uiAction(saveManualTransaction));
   if (transactionModalOpen) { updateTransactionPriceField(); stockSearch.bind(); void stockSearch.ensureCatalog(); }
+  const editedId = transactionEditId;
   const activeDialog=document.querySelector(transactionModalOpen?'#transactionModalBackdrop [role="dialog"]':'#aiImportBackdrop [role="dialog"]');
   bindDialogFocus(activeDialog,transactionModalOpen?{
     onClose:closeTransactionModal,
     initialFocus:'#transactionSymbol',
-    returnFocus:()=>{
-      if(page!=='transactions')return;
-      const trigger=transactionModalReturnId
-        ? [...document.querySelectorAll('[data-edit-transaction]')].find(button=>button.dataset.editTransaction===transactionModalReturnId)
-        : document.querySelector('[data-add-transaction]');
-      const group=trigger?.closest('details');
-      if(group)group.open=true;
-      (trigger||document.querySelector('[data-add-transaction]'))?.focus({preventScroll:true});
-    }
+    returnFocus:() => focusTransactionTrigger(editedId),
   }:{onClose:closeAiGuide,initialFocus:'#copyAiImportPrompt',returnFocus:()=>document.querySelector('#aiImportGuide')?.focus({preventScroll:true})});
-  document.querySelectorAll('.delete').forEach(x => x.onclick = uiAction(async() => {
-    const transaction = transactions.find(row => row.id === x.dataset.id);
-    if (!transaction || !await confirmDestructive({title:'刪除這筆交易紀錄？',description:'這筆交易會從持股成本與退休試算中移除。',details:['刪除後可在 10 秒內復原。'],confirmLabel:'刪除交易'})) return;
-    await transactionRepository.remove(transaction.id);
-    stageTransactionsForUndo([transaction]);
-    await load();
-    toast('已刪除交易紀錄');
-  }));
   document.querySelectorAll('[data-delete-group]').forEach(button => button.addEventListener('click', uiAction(async () => {
     const symbol = button.dataset.deleteGroup;
-    const rows = transactions.filter(transaction => transaction.symbol === symbol);
+    const rows = transactionsBySymbol(transactions).get(symbol)?.rows || [];
     const stockName = cacheFor(symbol)?.name?.trim();
     const stockLabel = stockName || symbol;
     const stockDetail = stockName ? `股票代號：${symbol}` : '';
@@ -2899,7 +3044,27 @@ async function importCsv(file) {
   }
 }
 
-function openTransactionModal(id = null) { transactionEditId = typeof id==='string' ? id : null; transactionModalReturnId=transactionEditId; transactionModalOpen = true; render(); }
+function focusTransactionTrigger(editedId) {
+  if (page !== 'transactions' || transactionModalOpen) return;
+  const row = editedId && transactions.find(item => recordKey(item.id) === editedId);
+  const group = row && [...document.querySelectorAll('[data-holding]')].find(el => el.dataset.holding === row.symbol);
+  const focus = () => {
+    const trigger = group && [...group.querySelectorAll('[data-edit-transaction]')]
+      .find(button => button.dataset.editTransaction === editedId);
+    (trigger || document.querySelector('[data-add-transaction]'))?.focus({ preventScroll:true });
+  };
+  // Changing the symbol can move the edited row into an unrendered table.
+  if (group && !group.open) {
+    group.addEventListener('toggle', focus, { once:true });
+    group.open = true;
+  } else focus();
+}
+
+function openTransactionModal(id = null) {
+  transactionEditId = typeof id === 'string' ? id : null;
+  transactionModalOpen = true;
+  render();
+}
 function closeTransactionModal() { formDrafts.discard('transactionForm'); transactionEditId = null; transactionModalOpen = false; render(); }
 function setNumberDisabled(input, disabled) {
   if (!input) return;
@@ -2947,7 +3112,7 @@ async function saveManualTransaction(event) {
     const messages={date:['請填寫有效的交易日期。','transactionDate'],symbol:['請從搜尋結果選擇股票，或輸入有效的股票代號。','transactionSymbol'],acquisitionType:['請選擇有效的取得方式。','transactionType'],quantity:['台股股數須為至少 1 股的整數。','transactionQuantity'],price:['成交價必須是大於 0 的有限數字。','transactionPrice'],fee:['手續費不得小於 0。','transactionFee']};
     return transactionFormError(...messages[invalid.field]);
   }
-  const existing=transactions.find(row=>row.id===transactionEditId),record={ id:existing?.id||uid(), date, symbol, quantity, price, fee, acquisitionType, importBatchId:existing?.importBatchId??null, importFileFingerprint:existing?.importFileFingerprint??null, sourceRowNumber:existing?.sourceRowNumber??null, createdAt:existing?.createdAt||new Date().toISOString() };
+  const existing=transactions.find(row => recordKey(row.id) === transactionEditId),record={ id:existing?.id||uid(), date, symbol, quantity, price, fee, acquisitionType, importBatchId:existing?.importBatchId??null, importFileFingerprint:existing?.importFileFingerprint??null, sourceRowNumber:existing?.sourceRowNumber??null, createdAt:existing?.createdAt||new Date().toISOString() };
   await transactionRepository.save(record);
   formDrafts.discard('transactionForm');
   transactionEditId = null;
@@ -3121,6 +3286,7 @@ async function logoutCloudAccount() {
     if (saved.includes(false)) throw Object.assign(Error('設定尚未儲存，請重試後再登出'), { status:accountSaveState.error?.status });
     await settingsStore.whenIdle();
     await accountStore.whenIdle();
+    if (logoutWriteError) throw logoutWriteError;
     if (logoutButton) logoutButton.textContent = '正在登出…';
     await cloudRequest('/api/logout', { method:'POST', body:{}, accountId:cloudUser.id });
     overviewTrend.dispose();
@@ -3144,6 +3310,7 @@ async function logoutCloudAccount() {
     throw error;
   } finally {
     logoutInProgress = false;
+    logoutWriteError = null;
     if (logoutButton?.isConnected) logoutButton.textContent = '登出';
   }
 }

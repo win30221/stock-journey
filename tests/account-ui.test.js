@@ -136,6 +136,40 @@ test('failed autosave blocks logout and expired login offers a new tab without c
   assert.equal(link.rel, 'noopener');
 });
 
+test('a failed in-flight trade blocks this logout even when a later settings write succeeds', async t => {
+  const f = cloudApp(t);
+  const trade = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  f.context.saveTrade = () => {
+    started.resolve();
+    return trade.promise;
+  };
+  f.run(`
+    accountStore = createCloudDataStore({
+      request:async (path, options) => {
+        if (!options) return { revision:0, data:{ transactions:[], settings:[] } };
+        if (options.body.data.transactions.length) return saveTrade();
+        return { revision:1 };
+      },
+      onWriteState:updateAccountSaveState,
+    });
+    useCloudDataStore(accountStore);
+  `);
+  const write = assert.rejects(f.run("transactionRepository.save({id:'trade'})"), /交易寫入失敗/);
+  await started.promise;
+  f.run('chartSettingsAutosave.schedule({showTotalAsset:false})');
+  const logout = assert.rejects(f.run('logoutCloudAccount()'), /交易寫入失敗/);
+  trade.reject(Error('交易寫入失敗'));
+  await Promise.all([write, logout]);
+  assert.equal(f.run('settings.showTotalAsset'), false);
+  assert.equal(f.context.logoutRequests.length, 0);
+  assert.equal(f.nodes.get('.shell').inert, false);
+  assert.equal(f.context.reloaded, undefined);
+  await f.run('logoutCloudAccount()');
+  assert.deepEqual(Array.from(f.context.logoutRequests), ['/api/logout']);
+  assert.equal(f.context.reloaded, true);
+});
+
 test('cloud save status remains saving while queued writes exist and reports failed writes', async () => {
   const { createCloudDataStore } = await import('../frontend/js/repositories/cloud.js');
   const { emptyAccountData } = await import('../backend/server/api.mjs');

@@ -28,7 +28,15 @@ export function createMarketSyncPlan({ cache = {}, transactionStart, target, for
   const priceBackfill=!priceFrom||(historyStart&&historyStart<priceFrom), dividendBackfill=!cache.dividendCoverageFrom||dividendHistoryStart<cache.dividendCoverageFrom;
   const priceNeeded=force||priceBackfill||!priceThrough||priceThrough<target||Boolean(cache.syncErrors?.some(error=>error.startsWith('價格')));
   const dividendNeeded=force||dividendBackfill||!dividendThrough||dividendThrough<target||Boolean(cache.syncErrors?.some(error=>error.startsWith('股息')));
-  const priceStart=priceBackfill || !priceThrough ? historyStart : force ? dateMax(historyStart,shiftDate(target,-7)) : shiftDate(priceThrough,1);
+  let priceStart = historyStart;
+  if (!priceBackfill && priceThrough) {
+    const nextDate = shiftDate(priceThrough, 1);
+    // Manual refresh also rechecks recent corrections, but must never skip
+    // unsynced dates when the last valid close is more than a week old.
+    priceStart = force
+      ? dateMax(historyStart, dateMin(nextDate, shiftDate(target, -7)))
+      : nextDate;
+  }
   // Each successful dividend response is a complete snapshot of this range.
   // Callers replace that snapshot, including an empty response, so corrections
   // and cancellations do not leave stale events in the cache.

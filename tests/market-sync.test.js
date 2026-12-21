@@ -84,7 +84,15 @@ assert.equal(market.symbolNeedsMarketSync('0050', '2026-08-28'), true, '只檢�
 
 market.setState([{ symbol: '0050', date: '2025-01-02' }], [{ ...readyCache, priceCoverageFrom: '2026-01-02' }], tradingDates);
 assert.equal(market.marketSyncPlan('0050', '2026-08-31').priceStart, '2025-01-02', '補匯更早交易要回補歷史缺口');
+assert.equal(market.marketSyncPlan('0050', '2026-08-31', true).priceStart, '2025-01-02', '手動同步也要從更早的交易回補');
 assert.equal(market.marketSyncPlan('0050', '2026-08-31').dividendStart, '2025-01-02', '交易日早於股息回補窗時，股息快照也要包含全部持有期間');
+
+market.setState([{ symbol:'0050', date:'2026-01-02' }], [{
+  ...readyCache, priceCoverageFrom:'2026-01-02', priceCheckedThrough:'2026-09-28',
+}], tradingDates);
+assert.equal(market.marketSyncPlan('0050', '2026-09-28', true).priceStart, '2026-08-29', '手動同步應從最後有效收盤價隔日補齊超過一週的缺口');
+assert.equal(market.marketSyncPlan('0050', '2026-08-31', true).priceStart, '2026-08-24', '短期缺價時手動同步仍回查最近一週的修訂');
+assert.equal(market.marketSyncPlan('0050', '2026-08-31').priceStart, '2026-08-29', '自動同步只需查詢新增日期');
 
 market.setPausedUntil('2026-08-31T10:05:00.000Z');
 assert.equal(market.isMarketAutoSyncPaused(new Date('2026-08-31T09:00:00.000Z')), true, '手動清除後、下次排程前應暫停自動重建');
