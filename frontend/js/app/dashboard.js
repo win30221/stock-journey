@@ -2078,30 +2078,32 @@ function marketSyncPanel(summary = marketSyncSummary()) {
     WAITING_FOR_CLOSE:'等待今日收盤', READY:'已同步', STALE:'部分待更新', PENDING:'等待同步',
   }[summary.state];
   const tone = summary.state === 'READY' ? 'is-ready' : summary.state === 'PARTIAL' ? 'has-error' : '';
-  const expanded = document.querySelector('.market-schedule')?.open;
-  return `<section class="panel market-sync-panel" aria-labelledby="market-sync-title">
+  const expanded = document.querySelector('#marketInfo')?.getAttribute('aria-expanded') === 'true';
+  const ready = summary.state === 'READY';
+  const completion = `${summary.readyCount} / ${summary.symbols.length} 檔`;
+  return `<section class="panel market-sync-panel" aria-label="市場資料同步">
     <div class="market-heading">
       <div class="market-heading-title">
-        <h2 id="market-sync-title">市場資料同步</h2>
-        <span class="sync-chip ${tone}" role="status">${status}</span>
+        <span class="sync-chip ${tone}" role="status">${ready ? '✓ ' + completion + ' ' : ''}${status}</span>
+        ${ready && successTimes.length ? `<span class="market-last">${escapeHtml(lastSuccess)} 更新</span>` : ''}
+        <button type="button" id="marketInfo" aria-expanded="${expanded}" aria-controls="marketSchedule">同步說明</button>
       </div>
-      <button type="button" class="primary" id="marketSync" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ''}>
-        ${navIcon('market-data')}${escapeHtml(syncProgress || '重新整理全部市場資料')}
+      <button type="button" id="marketSync" aria-label="${escapeHtml(syncProgress || '重新整理全部市場資料')}" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ''}>
+        ${navIcon('market-data')}${escapeHtml(syncProgress || '重新整理')}
       </button>
     </div>
-    <dl class="market-sync-facts">
-      <div><dt>已完成同步</dt><dd>${summary.readyCount} <span>/ ${summary.symbols.length} 檔持股</span></dd></div>
-      <div><dt>預期檢查至</dt><dd>${escapeHtml(summary.target)}</dd></div>
-      <div><dt>最新實際收盤</dt><dd>${escapeHtml(summary.latestDate || '尚未取得')}</dd></div>
-      <div><dt>上次成功（台北）</dt><dd>${escapeHtml(lastSuccess)}</dd></div>
-    </dl>
     ${summary.errorCount ? `<p class="market-retry" role="status">${summary.rows.filter(row => row.errors.length)
       .map(row => escapeHtml(row.symbol)).join('、')} 尚有資料待更新，已保留舊資料。</p>` : ''}
-    <details class="market-schedule" ${expanded ? 'open' : ''}>
-      <summary>自動更新與重試方式</summary>
+    <div class="market-schedule" id="marketSchedule" ${expanded ? '' : 'hidden'}>
+      <dl class="market-sync-facts">
+        <div><dt>已完成同步</dt><dd>${summary.readyCount} <span>/ ${summary.symbols.length} 檔持股</span></dd></div>
+        <div><dt>預期檢查至</dt><dd>${escapeHtml(summary.target)}</dd></div>
+        <div><dt>最新實際收盤</dt><dd>${escapeHtml(summary.latestDate || '尚未取得')}</dd></div>
+        <div><dt>上次成功（台北）</dt><dd>${escapeHtml(lastSuccess)}</dd></div>
+      </dl>
       <p>首次匯入交易時會同步到最近完整收盤日。FinMind 約在交易日 17:30 更新股價，系統從 17:30 起自動補齊新資料。</p>
       <p>若當日尚無報價，會保留舊價格，依序間隔 5、10、20、40 分鐘重試，之後最多每 60 分鐘重試一次。跨日後會在下個排程檢查。股價與配息分開記錄，缺少報價的股票不會標為完成。</p>
-    </details>
+    </div>
   </section>`;
 }
 function marketDataPage() {
@@ -2714,6 +2716,11 @@ function bind() {
   bindTrendInteractions();
   bindDividendFilters();
   marketBrowser.bind(document);
+  document.querySelector('#marketInfo')?.addEventListener('click', event => {
+    const schedule = document.querySelector('#marketSchedule');
+    schedule.hidden = !schedule.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!schedule.hidden));
+  });
   document.querySelector('#marketSync')?.addEventListener('click',()=>syncMarket()); document.querySelector('#divSync')?.addEventListener('click',()=>syncMarket());
   const imp = () => filePicker('text/csv,.csv', importCsv); document.querySelector('#emptyImport')?.addEventListener('click',imp); document.querySelectorAll('[data-transaction-import]').forEach(button=>button.addEventListener('click',imp));
   document.querySelector('#aiImportGuide')?.addEventListener('click',()=>{ aiImportGuideOpen=true; render(); });

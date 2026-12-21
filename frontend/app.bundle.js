@@ -451,18 +451,109 @@
   </svg></div>`;
   }
 
+  // js/components/market-trend.js
+  function marketTrendPoints(validPrices, splits) {
+    const latest = validPrices[0]?.date;
+    return validPrices.slice(0, 30).reverse().map((row) => {
+      const value = splitAdjustedPrice(row, splits, latest);
+      return { date: row.date, value, adjusted: value !== Number(row.close) };
+    });
+  }
+  function pointText(point) {
+    return `${point.date}　${fmtPerShare(point.value)}`;
+  }
+  function renderMarketTrend(points) {
+    if (points.length < 2) {
+      return points.length ? '<p class="market-empty">累積兩個交易日的收盤價後顯示走勢。</p>' : "";
+    }
+    const values = points.map((point) => point.value);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const pad = (high - low) * 0.1 || Math.max(high * 0.01, 0.01);
+    const min = Math.max(0, low - pad);
+    const max = high + pad;
+    const last = points.length - 1;
+    const path = points.map(({ value }, i) => `${i ? "L" : "M"}${100 * i / last} ${100 * (max - value) / (max - min)}`).join(" ");
+    const ticks = [0, 1, 2, 3, 4];
+    const labels = [...new Set(ticks.map((tick) => Math.round(last * tick / 4)))];
+    const adjusted = points.some((point) => point.adjusted);
+    const current = pointText(points[last]);
+    return `<div class="market-trend">
+    <div class="market-heading">
+      <h2>近 ${points.length} 個交易日<span> · ${adjusted ? "分割換算收盤價" : "收盤價"}</span></h2>
+      <output for="marketCursor" aria-live="off">${escapeHtml(current)}</output>
+    </div>
+    <div class="market-graph">
+      <div class="market-axis" aria-hidden="true">${ticks.map((tick) => `<span>${fmtPerShareNumber(max - (max - min) * tick / 4)}</span>`).join("")}</div>
+      <div class="market-plot">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="marketFill" x2="0" y2="1">
+            <stop stop-color="var(--chart-fill)" stop-opacity=".32"/>
+            <stop offset="1" stop-color="var(--chart-fill)" stop-opacity=".015"/>
+          </linearGradient></defs>
+          ${ticks.map((tick) => `<path d="M0 ${tick * 25}H100" stroke="var(--line)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`).join("")}
+          <path d="${path} L100 100 H0 Z" fill="url(#marketFill)"/>
+          <path d="${path}" fill="none" stroke="var(--blue)" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <span class="market-point" aria-hidden="true"></span>
+        <input id="marketCursor" type="range" min="0" max="${last}" value="${last}" data-low="${min}" data-high="${max}"
+          aria-label="逐日查看${adjusted ? "分割換算" : ""}收盤價" aria-valuetext="${escapeHtml(current)}">
+      </div>
+      <div class="market-dates" aria-hidden="true">${labels.map((i) => `<span style="left:${100 * i / last}%">${escapeHtml(points[i].date.slice(5).replace("-", "/"))}</span>`).join("")}</div>
+    </div>
+    ${adjusted ? "<p>走勢依最新收盤日的股數基準換算，明細保留原始價格。</p>" : ""}
+  </div>`;
+  }
+  function bindMarketTrend(scope, points) {
+    const input = scope.querySelector("#marketCursor");
+    if (!input) return;
+    const output = scope.querySelector(".market-trend output");
+    const marker = scope.querySelector(".market-point");
+    const low = Number(input.dataset.low);
+    const high = Number(input.dataset.high);
+    const last = points.length - 1;
+    function show(index) {
+      const point = points[index];
+      input.value = index;
+      output.textContent = pointText(point);
+      input.setAttribute("aria-valuetext", output.textContent);
+      marker.style.left = `${index * 100 / last}%`;
+      marker.style.setProperty("--point-y", `${100 * (high - point.value) / (high - low)}%`);
+    }
+    input.addEventListener("input", () => show(input.valueAsNumber));
+    input.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse" || event.buttons) return;
+      const rect = input.getBoundingClientRect();
+      const index = Math.round((event.clientX - rect.left) * last / rect.width);
+      show(Math.max(0, Math.min(last, index)));
+    });
+    input.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse" && !input.matches(":focus-visible")) show(last);
+    });
+    show(last);
+  }
+
   // js/app/market-browser.js
+  function priceMovement(current, previous, splits) {
+    const reference = previous && splitAdjustedPrice(previous, splits, current.date);
+    if (!(reference > 0)) return null;
+    const change = Number(current.close) - reference;
+    return {
+      change,
+      sign: change > 0 ? "+" : "",
+      tone: change > 0 ? "positive" : change < 0 ? "negative" : "",
+      percent: (change / reference * 100).toFixed(2)
+    };
+  }
   function quoteSummary(prices, splits) {
-    const [latest, previous] = prices.filter((row) => Number.isFinite(Number(row.close)) && Number(row.close) > 0);
+    const [latest, previous] = prices;
     if (!latest) return '<p class="market-empty">尚無可用收盤價</p>';
-    const reference = previous && splitAdjustedPrice(previous, splits, latest.date);
+    const move = priceMovement(latest, previous, splits);
     const adjusted = latest.rawClose != null && Number(latest.rawClose) !== Number(latest.close);
     let movement = "";
-    if (reference > 0) {
-      const change = Number(latest.close) - reference;
-      const sign = change > 0 ? "+" : "";
-      const tone = change > 0 ? "positive" : change < 0 ? "negative" : "";
-      movement = `<span class="market-move ${tone}">${sign}${fmtPerShareNumber(change)}（${sign}${(change / reference * 100).toFixed(2)}%）</span>`;
+    if (move) {
+      const { sign, change, percent, tone } = move;
+      movement = `<span class="market-move ${tone}">${sign}${fmtPerShareNumber(change)}（${sign}${percent}%）</span>`;
     }
     return `<div class="market-quote">
     <p>最新收盤 · ${escapeHtml(latest.date)}${adjusted ? " · 分割換算" : ""}</p>
@@ -481,32 +572,57 @@
     <tbody>${rows.map((values) => `<tr>${values.map((value, i) => `<td data-label="${headings[i]}">${value}</td>`).join("")}</tr>`).join("")}</tbody>
   </table></div>`;
   }
-  function dailyPrices(stock, prices, months, selectedMonth) {
-    const [year, month] = selectedMonth ? selectedMonth.split("-") : ["", ""];
-    const years = [...new Set(months.map((value) => value.slice(0, 4)))];
-    const available = months.filter((value) => value.startsWith(year)).map((value) => value.slice(5));
-    const monthRows = selectedMonth ? prices.filter((row) => row.date.startsWith(selectedMonth)) : [];
+  var pageSize = 4;
+  function dailyPrices(stock, prices, selectedMonth, changes, page2, showAll) {
+    const selected = selectedMonth ? prices.filter((row) => row.date.startsWith(selectedMonth)) : [];
+    if (!selected.length) return '<p class="market-empty">此月份沒有交易日資料。</p>';
+    const pages = Math.ceil(selected.length / pageSize);
+    const current = Math.min(page2, pages - 1);
+    const rows = showAll ? selected : selected.slice(current * pageSize, (current + 1) * pageSize);
     const splitDates = new Set((stock.splits || []).map((event) => event.date));
-    const rows = monthRows.map((row) => [
-      escapeHtml(row.date) + (splitDates.has(row.date) ? '<small class="split-row-note">分割／面額變更</small>' : ""),
-      fmtPerShare(row.open),
-      fmtPerShare(row.high),
-      fmtPerShare(row.low),
-      `<b>${fmtPerShare(row.close)}</b>`,
-      row.volume == null ? "—" : money.format(row.volume)
-    ]);
-    return `<section class="panel market-data-table price-data-panel" id="marketPrices" tabindex="-1">
-    <div class="market-heading">
-      <div><h2>每日價格</h2>
-        <p>${selectedMonth ? `${escapeHtml(year)} 年 ${Number(month)} 月共 ${rows.length} 個交易日，顯示未還原價格。` : "此股票尚無價格資料。"}</p>
-      </div>
-      ${months.length ? `<div class="market-date-picker">
-        <label>年份<select id="marketPriceYear">${years.map((y) => `<option value="${escapeHtml(y)}" ${y === year ? "selected" : ""}>${escapeHtml(y)} 年</option>`).join("")}</select></label>
-        <label>月份<select id="marketPriceMonth">${available.map((m) => `<option value="${escapeHtml(m)}" ${m === month ? "selected" : ""}>${Number(m)} 月</option>`).join("")}</select></label>
-      </div>` : ""}
-    </div>
-    ${rows.length ? marketTable(`${stock.symbol} ${selectedMonth} 每日價格`, ["日期", "開盤", "最高", "最低", "收盤", "成交量"], rows) : '<p class="market-empty">此月份沒有交易日資料。</p>'}
-  </section>`;
+    return `<div class="price-table-wrap">
+    <table aria-label="${escapeHtml(stock.symbol)} ${escapeHtml(selectedMonth)} 每日價格">
+      <thead><tr>
+        <th scope="col">日期</th><th scope="col">開盤</th><th scope="col">最高</th><th scope="col">最低</th>
+        <th scope="col">收盤</th><th scope="col">漲跌幅</th><th scope="col">成交量</th>
+        <th scope="col" class="price-expand">明細</th>
+      </tr></thead>
+      <tbody>${rows.map((row) => {
+      const change = changes.get(row);
+      const pct = change ? `${change.sign}${change.percent}%` : "—";
+      const date = escapeHtml(row.date);
+      return `<tr>
+          <td>${date}${splitDates.has(row.date) ? '<small class="split-row-note">分割／面額變更</small>' : ""}</td>
+          <td data-label="開盤">${fmtPerShare(row.open)}</td>
+          <td data-label="最高">${fmtPerShare(row.high)}</td>
+          <td data-label="最低">${fmtPerShare(row.low)}</td>
+          <td><b>${fmtPerShare(row.close)}</b></td>
+          <td class="${change?.tone || ""}">${pct}</td>
+          <td data-label="成交量">${row.volume == null ? "—" : money.format(row.volume)}</td>
+          <td class="price-expand"><button type="button" aria-label="${date} 開高低與成交量" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button></td>
+        </tr>`;
+    }).join("")}</tbody>
+    </table>
+  </div>
+  <div class="market-pager">
+    <span>未還原 · 共 ${selected.length} 筆</span>
+    ${pages > 1 ? `<button type="button" id="marketShowAll">${showAll ? "分頁顯示" : "顯示全部"}</button>
+      ${showAll ? "" : `<div>
+        <button type="button" id="marketPrev" aria-label="上一頁" ${current === 0 ? "disabled" : ""}>‹</button>
+        <span aria-live="polite">${current + 1} / ${pages}</span>
+        <button type="button" id="marketNext" aria-label="下一頁" ${current === pages - 1 ? "disabled" : ""}>›</button>
+      </div>`}` : ""}
+  </div>`;
+  }
+  function selectField(label, id, values, selected, suffix) {
+    return `<select id="${id}" aria-label="${label}">${values.map(
+      (value) => `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${value ? escapeHtml(value) + suffix : "全部年度"}</option>`
+    ).join("")}</select>`;
+  }
+  function dividendYear(event) {
+    return (event.paymentDate || event.exDate).slice(0, 4);
   }
   function dividendHistory(stock, events, state) {
     const rows = events.map((event) => [
@@ -517,12 +633,8 @@
       escapeHtml(event.announcementDate || "—")
     ]);
     const empty = state?.dividendReady ? "已檢查，目前沒有配息事件。" : "目前沒有配息紀錄，請參考上方同步狀態。";
-    return `<section class="panel market-data-table market-dividends" id="marketDividends" tabindex="-1">
-    <div class="market-heading">
-      <div><h2>配息事件</h2><p>${escapeHtml(stock.symbol)} · 全部 ${money.format(events.length)} 筆 · FinMind</p></div>
-    </div>
-    ${rows.length ? marketTable(`${stock.symbol} 配息事件`, ["除息日", "發放日", "現金股利／股", "股票股利", "公告日"], rows) : `<p class="market-empty">${empty}</p>`}
-  </section>`;
+    if (!rows.length) return `<p class="market-empty">${empty}</p>`;
+    return marketTable(`${stock.symbol} 配息事件`, ["除息日", "發放日", "現金股利／股", "股票股利", "公告日"], rows) + `<p class="market-source">FinMind · 共 ${money.format(rows.length)} 筆，依發放年度篩選，未公布發放日則採除息日。</p>`;
   }
   function createMarketBrowser({
     marketSyncSummary: marketSyncSummary2,
@@ -536,6 +648,11 @@
   }) {
     let marketSymbol = null;
     let marketPriceMonth = null;
+    let trend = [];
+    let eventYear = "";
+    let showEvents = false;
+    let showAll = false;
+    let page2 = 0;
     function emptyMarket(summary) {
       const paused = isMarketAutoSyncPaused2();
       const hasHoldings = summary.symbols.length > 0;
@@ -555,59 +672,122 @@
       const state = summary.rows.find((row) => row.symbol === marketSymbol);
       const prices = [...stock.prices || []].sort((a, b) => b.date.localeCompare(a.date));
       const months = [...new Set(prices.map((row) => row.date.slice(0, 7)))];
-      if (!months.includes(marketPriceMonth)) marketPriceMonth = months[0] || null;
+      if (!months.includes(marketPriceMonth)) {
+        marketPriceMonth = months[0] || null;
+        page2 = 0;
+      }
       const events = (stock.dividends || []).filter((event) => Number(event.cash) > 0 && (event.paymentDate || event.exDate)).sort((a, b) => (b.paymentDate || b.exDate).localeCompare(a.paymentDate || a.exDate));
+      const valid = prices.filter((row) => Number.isFinite(Number(row.close)) && Number(row.close) > 0);
+      trend = marketTrendPoints(valid, stock.splits);
+      const changes = /* @__PURE__ */ new Map();
+      for (let index = 0; index < valid.length - 1; index++) {
+        const row = valid[index];
+        if (!row.date.startsWith(marketPriceMonth)) continue;
+        changes.set(row, priceMovement(row, valid[index + 1], stock.splits));
+      }
+      const [year, month] = marketPriceMonth?.split("-") || [];
+      const years = [...new Set(months.map((value) => value.slice(0, 4)))];
+      const available = months.filter((value) => value.startsWith(year)).map((value) => value.slice(5));
+      const eventYears = ["", ...new Set(events.map(dividendYear))];
+      if (!eventYears.includes(eventYear)) eventYear = "";
+      const filtered = eventYear ? events.filter((event) => dividendYear(event) === eventYear) : events;
       const errors = state?.errors || stock.syncErrors || [];
       return `<section class="panel market-browser">
       <div class="market-stock-summary">
         <div class="market-stock-picker">
-          <div class="market-heading-title"><label for="marketSymbol">查詢股票</label>${stockStatus(state)}</div>
+          <div class="market-heading-title"><label for="marketSymbol">查詢股票</label>${state && summary.state === "READY" ? "" : stockStatus(state)}</div>
           <select id="marketSymbol">${stocks.map(
         (item) => `<option value="${escapeHtml(item.symbol)}" ${item.symbol === marketSymbol ? "selected" : ""}>${escapeHtml(item.symbol)}${item.name ? ` · ${escapeHtml(item.name)}` : ""}</option>`
       ).join("")}</select>
         </div>
-        ${quoteSummary(prices, stock.splits)}
-        <div class="market-shortcuts">
-          <button type="button" class="secondary" data-market-target="marketPrices">每日價格 <b>${money.format(prices.length)} 筆 ↓</b></button>
-          <button type="button" class="secondary" data-market-target="marketDividends">配息事件 <b>${money.format(events.length)} 筆 ↓</b></button>
-        </div>
+        ${quoteSummary(valid, stock.splits)}
       </div>
       ${errors.length ? `<div class="sync-inline-error" role="alert">
         <b>${escapeHtml(stock.symbol)} 尚有資料未更新</b>
         <span>${errors.map(escapeHtml).join("、")}。既有快取已保留。${state ? "系統會自動重試。" : ""}</span>
       </div>` : ""}
+      ${renderMarketTrend(trend)}
       ${splitEventDetails2(stock)}
     </section>
-    ${dailyPrices(stock, prices, months, marketPriceMonth)}
-    ${dividendHistory(stock, events, state)}`;
+    <section class="panel market-data-table">
+      <div class="market-heading">
+        <div class="market-shortcuts" role="group" aria-label="行情明細">
+          <button type="button" data-market-target="marketPrices" aria-controls="marketPrices" aria-pressed="${!showEvents}">每日股價 <span>${money.format(prices.length)}</span></button>
+          <button type="button" data-market-target="marketDividends" aria-controls="marketDividends" aria-pressed="${showEvents}">配息紀錄 <span>${money.format(events.length)}</span></button>
+        </div>
+        ${months.length ? `<div class="market-date-picker" ${showEvents ? "hidden" : ""}>
+          ${selectField("股價年份", "marketPriceYear", years, year, " 年")}
+          ${selectField("股價月份", "marketPriceMonth", available, month, " 月")}
+        </div>` : ""}
+        ${events.length ? `<div class="market-date-picker" ${showEvents ? "" : "hidden"}>
+          ${selectField("配息發放年度", "marketEventYear", eventYears, eventYear, " 年")}
+        </div>` : ""}
+      </div>
+      <div class="price-data-panel" id="marketPrices" ${showEvents ? "hidden" : ""}>
+        ${dailyPrices(stock, prices, marketPriceMonth, changes, page2, showAll)}
+      </div>
+      <div class="market-dividends" id="marketDividends" ${showEvents ? "" : "hidden"}>
+        ${dividendHistory(stock, filtered, state)}
+      </div>
+    </section>`;
     }
     function bind2(scope) {
-      const refresh = (selector) => {
+      bindMarketTrend(scope, trend);
+      function refresh(selector) {
+        const keepOpen = scope.querySelector(".split-events")?.open && selector !== "#marketSymbol";
         repaint();
-        scope.querySelector(selector)?.focus?.({ preventScroll: true });
-      };
+        const details = scope.querySelector(".split-events");
+        if (details && keepOpen) details.open = true;
+        const next = scope.querySelector(selector);
+        const target = next?.disabled ? scope.querySelector(".market-pager div button:enabled") : next;
+        target?.focus?.({ preventScroll: true });
+      }
       scope.querySelector("#marketSymbol")?.addEventListener("change", (event) => {
         marketSymbol = event.target.value;
         marketPriceMonth = null;
+        eventYear = "";
+        page2 = 0;
         refresh("#marketSymbol");
       });
       scope.querySelector("#marketPriceYear")?.addEventListener("change", (event) => {
         const dates = (cacheFor2(marketSymbol)?.prices || []).map((row) => row.date.slice(0, 7));
         marketPriceMonth = dates.filter((month) => month.startsWith(event.target.value)).sort().at(-1) || null;
+        page2 = 0;
         refresh("#marketPriceYear");
       });
       scope.querySelector("#marketPriceMonth")?.addEventListener("change", (event) => {
         const year = scope.querySelector("#marketPriceYear")?.value;
         marketPriceMonth = year ? `${year}-${event.target.value}` : null;
+        page2 = 0;
         refresh("#marketPriceMonth");
+      });
+      scope.querySelector("#marketEventYear")?.addEventListener("change", (event) => {
+        eventYear = event.target.value;
+        refresh("#marketEventYear");
       });
       scope.querySelectorAll?.("[data-market-target]").forEach((button) => {
         button.addEventListener("click", () => {
-          const panel = scope.querySelector("#" + button.dataset.marketTarget);
-          panel.focus({ preventScroll: true });
-          panel.scrollIntoView({ block: "start" });
+          showEvents = button.dataset.marketTarget === "marketDividends";
+          refresh(`[data-market-target="${button.dataset.marketTarget}"]`);
         });
       });
+      scope.querySelectorAll?.(".price-expand button").forEach((button) => {
+        button.addEventListener("click", () => {
+          const expanded = button.closest("tr").classList.toggle("is-expanded");
+          button.setAttribute("aria-expanded", String(expanded));
+        });
+      });
+      scope.querySelector("#marketShowAll")?.addEventListener("click", () => {
+        showAll = !showAll;
+        page2 = 0;
+        refresh("#marketShowAll");
+      });
+      for (const [id, step] of [["marketPrev", -1], ["marketNext", 1]]) {
+        scope.querySelector("#" + id)?.addEventListener("click", () => {
+          page2 += step;
+          refresh("#" + id);
+        });
+      }
     }
     return { render: render2, bind: bind2 };
   }
@@ -4449,7 +4629,7 @@
   var settings = createDefaultSettings();
   var page = pageFromHash(globalThis.location?.hash);
   var transactionModalOpen = false;
-  var dividendYear = null;
+  var dividendYear2 = null;
   var autoSyncInProgress = false;
   var marketSyncInProgress = false;
   var marketSyncTimer = null;
@@ -6369,10 +6549,10 @@ date,acquisition_type,symbol,quantity,price,fee
     const stockRows = rows.filter((row) => !selectedStock || row.symbol === selectedStock);
     const matches = stockRows.filter((row) => !selectedMonth || Number(row.basis.slice(5, 7)) === selectedMonth).sort((a, b) => a.basis.localeCompare(b.basis) || a.symbol.localeCompare(b.symbol));
     const sum = (events) => events.reduce((total, row) => total + row.amount, 0);
-    const pageSize = 6;
-    const pages = Math.ceil(matches.length / pageSize);
+    const pageSize2 = 6;
+    const pages = Math.ceil(matches.length / pageSize2);
     const index = Math.min(dividendFilters.index ?? 0, Math.max(0, pages - 1));
-    const visible = matches.slice(index * pageSize, (index + 1) * pageSize);
+    const visible = matches.slice(index * pageSize2, (index + 1) * pageSize2);
     const option = (value, label, selected) => `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
     const annual = selectedStock ? `<p class="dividend-stock-total">${escapeHtml(selectedStock)} 全年 ${fmt(sum(stockRows))}
     · 已入帳 ${fmt(sum(stockRows.filter((row) => !isUpcomingDividend(row))))}
@@ -6442,7 +6622,7 @@ date,acquisition_type,symbol,quantity,price,fee
     const years = [...new Set(d.rows.map((row) => row.basis.slice(0, 4)))].sort().reverse();
     const period = taipeiClock();
     const currentYear = String(period.year);
-    const year = years.includes(String(dividendYear)) ? String(dividendYear) : years.includes(currentYear) ? currentYear : years[0];
+    const year = years.includes(String(dividendYear2)) ? String(dividendYear2) : years.includes(currentYear) ? currentYear : years[0];
     const yearLabel = escapeHtml(year);
     const yearRows = d.rows.filter((row) => row.basis.startsWith(year));
     const symbols = [...new Set(yearRows.map((row) => row.symbol))].sort((a, b) => a.localeCompare(b));
@@ -6509,7 +6689,7 @@ date,acquisition_type,symbol,quantity,price,fee
     }
     if (!month) return;
     container.querySelector("#dividendYear").addEventListener("change", (event) => {
-      dividendYear = event.target.value;
+      dividendYear2 = event.target.value;
       refresh({ month: null, stock: "" }, "#dividendYear");
     });
     month.addEventListener("change", () => refresh({ month: Number(month.value) }, "#dividendMonth"));
@@ -6550,29 +6730,31 @@ date,acquisition_type,symbol,quantity,price,fee
       PENDING: "等待同步"
     }[summary.state];
     const tone = summary.state === "READY" ? "is-ready" : summary.state === "PARTIAL" ? "has-error" : "";
-    const expanded = document.querySelector(".market-schedule")?.open;
-    return `<section class="panel market-sync-panel" aria-labelledby="market-sync-title">
+    const expanded = document.querySelector("#marketInfo")?.getAttribute("aria-expanded") === "true";
+    const ready = summary.state === "READY";
+    const completion = `${summary.readyCount} / ${summary.symbols.length} 檔`;
+    return `<section class="panel market-sync-panel" aria-label="市場資料同步">
     <div class="market-heading">
       <div class="market-heading-title">
-        <h2 id="market-sync-title">市場資料同步</h2>
-        <span class="sync-chip ${tone}" role="status">${status}</span>
+        <span class="sync-chip ${tone}" role="status">${ready ? "✓ " + completion + " " : ""}${status}</span>
+        ${ready && successTimes.length ? `<span class="market-last">${escapeHtml(lastSuccess)} 更新</span>` : ""}
+        <button type="button" id="marketInfo" aria-expanded="${expanded}" aria-controls="marketSchedule">同步說明</button>
       </div>
-      <button type="button" class="primary" id="marketSync" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ""}>
-        ${navIcon("market-data")}${escapeHtml(syncProgress || "重新整理全部市場資料")}
+      <button type="button" id="marketSync" aria-label="${escapeHtml(syncProgress || "重新整理全部市場資料")}" ${marketSyncInProgress ? 'disabled aria-busy="true"' : ""}>
+        ${navIcon("market-data")}${escapeHtml(syncProgress || "重新整理")}
       </button>
     </div>
-    <dl class="market-sync-facts">
-      <div><dt>已完成同步</dt><dd>${summary.readyCount} <span>/ ${summary.symbols.length} 檔持股</span></dd></div>
-      <div><dt>預期檢查至</dt><dd>${escapeHtml(summary.target)}</dd></div>
-      <div><dt>最新實際收盤</dt><dd>${escapeHtml(summary.latestDate || "尚未取得")}</dd></div>
-      <div><dt>上次成功（台北）</dt><dd>${escapeHtml(lastSuccess)}</dd></div>
-    </dl>
     ${summary.errorCount ? `<p class="market-retry" role="status">${summary.rows.filter((row) => row.errors.length).map((row) => escapeHtml(row.symbol)).join("、")} 尚有資料待更新，已保留舊資料。</p>` : ""}
-    <details class="market-schedule" ${expanded ? "open" : ""}>
-      <summary>自動更新與重試方式</summary>
+    <div class="market-schedule" id="marketSchedule" ${expanded ? "" : "hidden"}>
+      <dl class="market-sync-facts">
+        <div><dt>已完成同步</dt><dd>${summary.readyCount} <span>/ ${summary.symbols.length} 檔持股</span></dd></div>
+        <div><dt>預期檢查至</dt><dd>${escapeHtml(summary.target)}</dd></div>
+        <div><dt>最新實際收盤</dt><dd>${escapeHtml(summary.latestDate || "尚未取得")}</dd></div>
+        <div><dt>上次成功（台北）</dt><dd>${escapeHtml(lastSuccess)}</dd></div>
+      </dl>
       <p>首次匯入交易時會同步到最近完整收盤日。FinMind 約在交易日 17:30 更新股價，系統從 17:30 起自動補齊新資料。</p>
       <p>若當日尚無報價，會保留舊價格，依序間隔 5、10、20、40 分鐘重試，之後最多每 60 分鐘重試一次。跨日後會在下個排程檢查。股價與配息分開記錄，缺少報價的股票不會標為完成。</p>
-    </details>
+    </div>
   </section>`;
   }
   function marketDataPage() {
@@ -7282,6 +7464,11 @@ date,acquisition_type,symbol,quantity,price,fee
     bindTrendInteractions();
     bindDividendFilters();
     marketBrowser.bind(document);
+    document.querySelector("#marketInfo")?.addEventListener("click", (event) => {
+      const schedule = document.querySelector("#marketSchedule");
+      schedule.hidden = !schedule.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!schedule.hidden));
+    });
     document.querySelector("#marketSync")?.addEventListener("click", () => syncMarket());
     document.querySelector("#divSync")?.addEventListener("click", () => syncMarket());
     const imp = () => filePicker("text/csv,.csv", importCsv);
