@@ -192,3 +192,20 @@ test('scenario monthly expenses preserve the real budget mix, price bases, infla
   const noBudget = { ...input, budgetItems:[], currentMonthlyExpense:0 };
   assert.equal(project(withScenarioExpense(noBudget, 32680)).currentMonthlyExpense, 32680);
 });
+
+test('market trend adjusts splits and reverse splits to the latest quote without rewriting raw rows', async () => {
+  const { marketTrendPoints, renderMarketTrend } = await import('../frontend/js/components/market-trend.js');
+  const prices = [
+    {date:'2026-06-10',close:150}, {date:'2026-05-10',close:75}, {date:'2026-04-10',close:300},
+  ];
+  const splits = [
+    {date:'2026-05-10',ratio:4}, {date:'2026-06-10',ratio:0.5}, {date:'2026-07-10',ratio:3},
+  ];
+  const original = structuredClone(prices);
+  const points = marketTrendPoints(prices, splits);
+  assert.deepEqual(points.map(row => row.value), [150,150,150]);
+  assert.deepEqual(points.map(row => row.adjusted), [true,true,false]);
+  assert.deepEqual(prices, original);
+  assert.doesNotMatch(renderMarketTrend(points), /NaN|Infinity/);
+  assert.equal(renderMarketTrend([]), '');
+});

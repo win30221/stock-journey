@@ -41,8 +41,8 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-async function newPage(t) {
-  const context = await browser.newContext({ viewport:{ width:1360, height:900 } });
+async function newPage(t, {hasTouch = false} = {}) {
+  const context = await browser.newContext({ viewport:{ width:1360, height:900 }, hasTouch });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -541,25 +541,61 @@ test('market data keeps raw quotes, split-adjusted changes, dividends and usable
   const daily = page.locator('#marketPrices tbody');
   const events = page.locator('#marketDividends tbody');
   await symbol.waitFor();
+  const sync = page.locator('#marketInfo');
+  const priceTab = page.locator('[data-market-target="marketPrices"]');
+  const dividendTab = page.locator('[data-market-target="marketDividends"]');
+  assert.equal(await sync.getAttribute('aria-expanded'), 'false');
+  await sync.click();
   assert.match(await page.locator('.market-sync-facts').innerText(), /18:03:50/);
   assert.match(await page.locator('.market-move').innerText(), /0\.00%/);
   assert.match(await daily.innerText(), /300 元/);
   assert.match(await daily.innerText(), /分割／面額變更/);
-  assert.match(await events.innerText(), /0\.56/);
+  assert.equal(await daily.locator('tr').first().locator('td').nth(5).innerText(), '0.00%');
+  assert.equal(await events.isVisible(), false);
+  const cursor = page.locator('#marketCursor');
+  const output = page.locator('.market-trend output');
+  assert.match(await page.locator('.market-trend h2').innerText(), /分割換算/);
+  await cursor.press('ArrowLeft');
+  assert.match(await output.innerText(), /2026-12-17\s+75 元/);
+  await cursor.press('Home');
+  assert.match(await output.innerText(), /2025-05-06\s+52.5 元/);
+  await cursor.press('End');
+  assert.match(await output.innerText(), /2026-12-18\s+75 元/);
   await page.locator('.split-events summary').click();
   assert.match(await page.locator('.split-events').innerText(), /股數 × 4/);
+  async function fits() {
+    assert.ok(await page.locator('.market-page, .market-page .panel, .market-page .price-table-wrap').evaluateAll(nodes =>
+      document.documentElement.scrollWidth <= innerWidth && nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
+  }
   for (const width of [1360,1024,805,390,320]) {
     const colorScheme = width === 1024 || width === 390 ? 'dark' : 'light';
     await page.setViewportSize({width,height:830});
     await page.emulateMedia({colorScheme});
     await page.locator('html[data-theme="'+colorScheme+'"]').waitFor();
-    assert.ok(await page.locator('.market-page, .market-page .panel, .market-page .price-table-wrap').evaluateAll(nodes =>
-      document.documentElement.scrollWidth <= innerWidth && nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
-    assert.equal(await daily.locator('td:visible').count(), 12);
+    await fits();
+    const details = daily.locator('.price-expand button').first();
+    if (await details.isVisible()) {
+      assert.equal(await daily.locator('td[data-label]:visible').count(), 0);
+      await details.click();
+      assert.equal(await details.getAttribute('aria-expanded'), 'true');
+      assert.equal(await daily.locator('td[data-label]:visible').count(), 4);
+      assert.match(await daily.innerText(), /12,345,678/);
+      await fits();
+    } else {
+      assert.equal(await daily.locator('td:visible').count(), 14);
+    }
+    await dividendTab.click();
+    assert.equal(await dividendTab.getAttribute('aria-pressed'), 'true');
+    assert.equal(await daily.isVisible(), false);
     assert.equal(await events.locator('td:visible').count(), 5);
+    assert.match(await events.innerText(), /0\.56/);
+    assert.match(await events.innerText(), /2026-06-25/);
+    await fits();
+    await priceTab.click();
+    assert.equal(await priceTab.evaluate(button => document.activeElement === button), true);
   }
-  await page.locator('[data-market-target="marketDividends"]').click();
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'marketDividends');
+  assert.equal(await sync.getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('.split-events').evaluate(el => el.open), true);
   await year.selectOption('2025');
   assert.equal(await month.inputValue(), '10');
   await month.selectOption('05');
@@ -573,6 +609,64 @@ test('market data keeps raw quotes, split-adjusted changes, dividends and usable
   assert.equal(await month.inputValue(), '12');
 });
 
+
+test('market trend caps valid closes, supports touch and keeps history filters separate', async t => {
+  const page = await newPage(t, {hasTouch:true});
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-12-20T03:00:00Z'));
+  await page.setViewportSize({width:390,height:830});
+  const prices = Array.from({length:43}, (_, i) => ({
+    date:new Date(Date.UTC(2026,10,1+i)).toISOString().slice(0,10),
+    close:i === 42 ? 0 : 30 + i, volume:i * 1000,
+  }));
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    settings:[{...createDefaultSettings(),marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
+    transactions:[{id:'buy',symbol:'0050',quantity:1000,price:60,date:'2026-11-01',fee:10,acquisitionType:'MANUAL_BUY'}],
+    marketCache:[{
+      id:'finmind:0050',symbol:'0050',prices,dividendSchemaVersion:2,
+      splitCheckedThrough:'2026-12-18',splits:[],syncErrors:['測試報價延遲'],
+      dividends:[{exDate:'2026-12-12',paymentDate:'2027-01-07',cash:1.3},{exDate:'2026-07-10',cash:1}],
+    },{id:'finmind:0056',symbol:'0056',prices:prices.slice(0,1),dividends:[]}],
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#market-data');
+  const cursor = page.locator('#marketCursor');
+  await cursor.waitFor();
+  assert.match(await page.locator('.sync-inline-error').innerText(), /測試報價延遲/);
+  assert.match(await page.locator('.market-retry').innerText(), /0050/);
+  assert.equal(await cursor.getAttribute('max'), '29');
+  assert.match(await cursor.getAttribute('aria-valuetext'), /2026-12-12\s+71 元/);
+  await cursor.press('Home');
+  assert.match(await cursor.getAttribute('aria-valuetext'), /2026-11-13\s+42 元/);
+  await cursor.tap({position:{x:110,y:35}});
+  assert.ok(Number(await cursor.inputValue()) > 0);
+  const rows = page.locator('#marketPrices tbody tr');
+  assert.equal(await rows.count(), 4);
+  await page.locator('#marketNext').click();
+  assert.match(await rows.first().innerText(), /2026-12-09/);
+  await page.locator('#marketShowAll').click();
+  assert.equal(await rows.count(), 13);
+  await page.locator('#marketPriceMonth').selectOption('11');
+  assert.equal(await rows.count(), 30);
+  assert.match(await page.locator('.market-quote').innerText(), /71 元/);
+  await page.locator('[data-market-target="marketDividends"]').click();
+  const year = page.locator('#marketEventYear');
+  const history = page.locator('#marketDividends tbody tr');
+  assert.equal(await history.count(), 2);
+  await year.selectOption('2027');
+  assert.equal(await history.count(), 1);
+  assert.match(await history.innerText(), /2026-12-12/);
+  await year.selectOption('2026');
+  assert.match(await history.innerText(), /2026-07-10/);
+  await page.locator('[data-market-target="marketPrices"]').click();
+  assert.equal(await page.locator('#marketPriceMonth').inputValue(), '11');
+  await page.locator('#marketSymbol').selectOption('0056');
+  assert.equal(await cursor.count(), 0);
+  assert.match(await page.locator('.market-browser').innerText(), /累積兩個交易日/);
+});
 
 test('dividend filters preserve paid and announced totals, cross-year receipts and keyboard access', async t => {
   const page = await newPage(t);
