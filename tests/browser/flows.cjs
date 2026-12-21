@@ -574,7 +574,7 @@ test('market data keeps raw quotes, split-adjusted changes, dividends and usable
 });
 
 
-test('dividend calendar shows split payment status, year totals and per-event details on desktop and mobile', async t => {
+test('dividend filters preserve paid and announced totals, cross-year receipts and keyboard access', async t => {
   const page = await newPage(t);
   const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
   await page.clock.setFixedTime(new Date('2026-09-15T04:00:00Z'));
@@ -603,27 +603,40 @@ test('dividend calendar shows split payment status, year totals and per-event de
   await year.waitFor();
   assert.deepEqual(await amounts.allTextContents(), ['2,500 元','1,800 元','700 元','200 元']);
   assert.equal(await page.locator('.dividend-months li').count(), 12);
-  assert.equal(await page.locator('.heatmap-cell').count(), 12);
-  assert.match(await september.innerText(), /部分待發/);
-  await september.hover();
-  await page.locator('#dividendTooltip').waitFor();
-  await september.press('Enter');
+  const month = page.locator('#dividendMonth');
   const details = page.locator('.dividend-details');
-  assert.equal(await details.locator('.dividend-event').count(), 2);
-  assert.match(await details.innerText(), /1,000 股 × 1.8 元/);
-  assert.match(await details.innerText(), /預計 700 元/);
+  const events = details.locator('.dividend-event');
+  assert.equal(await month.inputValue(), '9');
+  assert.match(await september.getAttribute('aria-label'), /部分待發/);
+  await september.hover();
+  await september.locator('.dividend-tooltip').waitFor();
+  await september.press('Escape');
+  assert.equal(await month.inputValue(), '0');
+  assert.ok(await september.locator('.dividend-tooltip').isHidden());
+  await september.press('Enter');
+  assert.equal(await month.inputValue(), '9');
+  assert.equal(await events.count(), 2);
+  assert.equal(await events.first().locator('.receipt-shares').textContent(), '1,000 股');
+  assert.match(await events.first().locator('.receipt-cash').textContent(), /1.8 元/);
+  assert.match(await events.last().innerText(), /700 元/);
+  assert.match(await events.last().innerText(), /待入帳/);
   for (const width of [1440,1024,805,390,320]) {
     const colorScheme = width === 1024 || width === 390 ? 'dark' : 'light';
     await page.setViewportSize({width,height:850});
     await page.emulateMedia({colorScheme});
     await page.locator('html[data-theme="'+colorScheme+'"]').waitFor();
     assert.ok(await details.isVisible());
-    assert.ok(await page.locator('.dividend-page, .heatmap-row, .heatmap-cell, .dividend-details').evaluateAll(nodes =>
+    assert.ok(await page.locator('.dividend-page, .dividend-months, .dividend-event, .dividend-details').evaluateAll(nodes =>
       document.documentElement.scrollWidth <= innerWidth && nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
-    assert.equal(await september.locator('.heatmap-month').isVisible(), width !== 1440);
+    assert.equal(await details.locator('thead').isVisible(), width === 1440);
   }
-  await september.press('Escape');
-  assert.ok(await details.isHidden());
+  await month.selectOption('1');
+  assert.equal(await events.count(), 0);
+  await page.locator('#dividendAll').click();
+  assert.equal(await events.count(), 2);
+  await page.locator('#dividendEx').click();
+  assert.deepEqual(await amounts.allTextContents(), ['3,700 元','1,800 元','1,900 元','200 元']);
+  await page.locator('#dividendPayment').click();
   await year.selectOption('2027');
   assert.deepEqual(await amounts.allTextContents(), ['1,200 元','0 元','1,200 元','100 元']);
   await page.locator('.dividend-actions [data-page="settings"]').click();
@@ -633,8 +646,61 @@ test('dividend calendar shows split payment status, year totals and per-event de
   await navigate(page, 'dividends');
   assert.equal(await year.inputValue(), '2026');
   assert.deepEqual(await amounts.allTextContents(), ['3,700 元','1,800 元','1,900 元','200 元']);
-  await september.click();
+  await month.selectOption('9');
   assert.match(await details.innerText(), /2027-01-05/);
+});
+
+
+test('dividend stock and month filters combine without changing the portfolio totals or settings', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  await page.clock.setFixedTime(new Date('2026-09-15T04:00:00Z'));
+  const symbols = ['0050','00878'];
+  const dates = Array.from({length:8}, (_, i) => `2026-0${i + 1}-08`);
+  await page.addInitScript(data => {
+    for (const [key,value] of Object.entries(data)) {
+      localStorage.setItem('srd-file-fallback:'+key, JSON.stringify(value));
+    }
+  }, {
+    settings:[{...createDefaultSettings(), marketAutoSyncPausedUntil:'2027-01-01T00:00:00Z'}],
+    transactions:symbols.map(symbol => ({
+      id:symbol, symbol, quantity:1000, price:20, date:'2026-01-02', fee:0, acquisitionType:'MANUAL_BUY',
+    })),
+    marketCache:symbols.map(symbol => ({
+      id:'finmind:'+symbol, symbol, name:symbol, prices:[{date:'2026-01-07',close:20}],
+      dividendSchemaVersion:2, splitCheckedThrough:'2026-09-15', splits:[],
+      dividendCheckedThrough:'2026-09-15', dividendCoverageFrom:'2025-01-01',
+      dividends:symbol === '0050' ? [{exDate:dates[0],paymentDate:null,cash:2}]
+        : dates.map(exDate => ({exDate,paymentDate:exDate,cash:0.5})),
+    })),
+  });
+  await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#dividends');
+  const stock = page.locator('#dividendStock');
+  const rows = page.locator('.dividend-event');
+  const total = page.locator('.dividend-caption strong');
+  const metrics = page.locator('.dividend-metrics strong');
+  await stock.waitFor();
+  const before = await metrics.allTextContents();
+  assert.equal(await total.innerText(), '6,000 元');
+  assert.match(await page.locator('.dividend-overview').innerText(), /發放日未確認/);
+  await stock.selectOption('00878');
+  assert.equal(await total.innerText(), '4,000 元');
+  assert.equal(await rows.count(), 6);
+  await page.locator('#dividendNext').click();
+  assert.equal(await rows.count(), 2);
+  assert.equal(await total.innerText(), '4,000 元');
+  await page.locator('[data-dividend-month="2026-01"]').click();
+  assert.equal(await rows.count(), 1);
+  assert.equal(await total.innerText(), '500 元');
+  assert.match(await page.locator('.dividend-stock-total').innerText(), /全年 4,000 元/);
+  await stock.selectOption('0050');
+  assert.equal(await total.innerText(), '2,000 元');
+  assert.equal(await rows.locator('.receipt-state').innerText(), '待確認');
+  assert.deepEqual(await metrics.allTextContents(), before);
+  await page.locator('#dividendEx').click();
+  await navigate(page, 'overview');
+  await navigate(page, 'dividends');
+  assert.equal(await page.locator('#dividendPayment').getAttribute('aria-pressed'), 'true');
 });
 
 

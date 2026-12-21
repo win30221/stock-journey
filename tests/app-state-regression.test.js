@@ -72,12 +72,12 @@ test('an existing page error moves into the active dialog and its retry preserve
   assert.equal(notice.children[0].disabled,false);
 });
 
-test('dividend calendar includes a first holding in the current month and announced next-year receipts',t=>{
+test('dividend cash flow includes a first holding in the current month and announced next-year receipts',t=>{
   const f=createAppFixture(t);
   f.run(`transactions=[{id:'t',date:'2026-09-01',symbol:'0050',quantity:100,price:10,fee:0,acquisitionType:'MANUAL_BUY'}];marketCaches=[{symbol:'0050',prices:[{date:'2026-09-02',close:10}],dividends:[{exDate:'2026-09-03',paymentDate:'2026-09-05',cash:2},{exDate:'2026-09-03',paymentDate:'2027-01-05',cash:1}]}];`);
   const html=f.run('dividendsPage()');
   assert.match(html,/<option value="2026"/);assert.match(html,/<option value="2027"/);
-  assert.doesNotMatch(html,/undefined 年/);assert.match(html,/2026 年股息月曆/);
+  assert.doesNotMatch(html,/undefined 年/);assert.match(html,/2026 年股息概況/);
 });
 
 test('retirement screens distinguish incomplete dividend history from a verified zero dividend',t=>{
@@ -280,7 +280,7 @@ test('dividend cards use Taipei months and years when the device is still on the
       });
       dividendsPage()`);
     assert.ok(html.includes('今年 1 月至 '+months+' 月已發放股息的平均'));
-    assert.ok(html.includes('年平均月股息</p><strong>'+amount+' 元'));
+    assert.ok(html.includes('平均月股息</p><strong>'+amount+' 元'));
   }
 });
 
