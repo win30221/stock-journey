@@ -311,8 +311,8 @@ async function hydrateBrowserData({ announceOnboardingCompletion = false } = {},
 function cost(transaction) { return calculateTransactionCost(transaction); }
 const readPortfolioSnapshot = memoizeLatest((transactions, marketCaches, dividendDateBasis, asOfDate, requiredThroughDate) =>
   calculatePortfolioSnapshot({ transactions, marketCaches, dividendDateBasis, asOfDate, requiredThroughDate }));
-function portfolioSnapshot(basis = settings.dividendDateBasis) {
-  return readPortfolioSnapshot(transactions, marketCaches, basis, today(), marketTargetDate());
+function portfolioSnapshot() {
+  return readPortfolioSnapshot(transactions, marketCaches, settings.dividendDateBasis, today(), marketTargetDate());
 }
 function grouped() { return portfolioSnapshot().holdings; }
 function cacheFor(symbol) { return marketCaches.find(c => c.symbol === symbol); }
@@ -356,7 +356,7 @@ function marketHeaderLabel(summary = marketSyncSummary()) {
   if (['PARTIAL','STALE','PENDING'].includes(summary.state)) return `截至 ${date} 收盤 · 部分資料待更新`;
   return `截至 ${date} 收盤`;
 }
-function dividendSummary(basis) { return portfolioSnapshot(basis).dividendSummary; }
+function dividendSummary() { return portfolioSnapshot().dividendSummary; }
 function dividendForecast() { return portfolioSnapshot().dividendForecast; }
 function isUpcomingDividend(row) { return (row.paymentDate || row.basis) > today(); }
 function metrics() { return portfolioSnapshot().metrics; }
@@ -790,7 +790,6 @@ function settingsPage() {
   const tabs = { general:'一般偏好', chart:'資產走勢', data:cloudUser ? '帳號與資料' : '資料管理' };
   const panel = (key, content) => `<div class="settings-panel" id="settings-${key}" role="tabpanel"
     aria-labelledby="tab-${key}" ${key === settingsTab ? '' : 'hidden'}>${content}</div>`;
-  const payment = settings.dividendDateBasis === 'PAYMENT_DATE';
   return `<section class="settings-page">
     <div role="tablist" aria-label="設定分類" class="settings-tabs">
       ${Object.entries(tabs).map(([key, title]) => `<button role="tab" id="tab-${key}" data-tab="${key}" aria-controls="settings-${key}"
@@ -800,16 +799,6 @@ function settingsPage() {
       <section class="panel appearance">
         <div class="panel-title"><div><h2>外觀主題</h2><p>首頁、退休試算與儀表板共用這個瀏覽器的主題。</p></div></div>
         <sj-theme variant="choices"></sj-theme>
-      </section>
-      <section class="panel">
-        <div class="preference-row">
-          <div><h2 id="basisTitle">股息歸屬方式</h2><p>決定股息現金流要列在哪個月份。</p></div>
-          <div class="basis-choice" role="radiogroup" aria-labelledby="basisTitle">
-            <label><input name="basis" type="radio" data-setting-control value="PAYMENT_DATE" ${payment?'checked':''}>依發放日</label>
-            <label><input name="basis" type="radio" data-setting-control value="EX_DIVIDEND_DATE" ${payment?'':'checked'}>依除息日</label>
-          </div>
-        </div>
-        <p class="basis-example" aria-live="polite">例如 6 月除息、7 月發放，股息會列入 <b id="basisMonth">${payment?7:6} 月</b>。</p>
       </section>
       <section class="panel preference-row">
         <div><h2>資產走勢</h2><p>調整里程碑、交易事件點和提示內容。</p></div>
@@ -1943,15 +1932,38 @@ function dividendDetails(rows, symbols, selectedMonth, selectedStock) {
   </section>`;
 }
 
+function dividendToolbar(years = [], year = '', count = 0) {
+  const byPayment = settings.dividendDateBasis === 'PAYMENT_DATE';
+  return `<div class="dividend-controls">
+    <div class="dividend-toolbar">
+      ${years.length ? `<div class="dividend-actions">
+        <label class="dividend-year-picker" for="dividendYear">
+          <span>顯示年度</span><select id="dividendYear">
+            ${years.map(y => `<option value="${escapeHtml(y)}" ${y === year ? 'selected' : ''}>${escapeHtml(y)} 年</option>`).join('')}
+          </select>
+        </label>
+        <span class="dividend-count">${count} 檔配息</span>
+      </div>` : '<h2>股息歸屬方式</h2>'}
+      <div class="dividend-basis" role="group" aria-label="股息歸屬方式" aria-describedby="basisExample">
+        <button type="button" id="dividendPayment" aria-pressed="${byPayment}">依發放日</button>
+        <button type="button" id="dividendEx" aria-pressed="${!byPayment}">依除息日</button>
+      </div>
+    </div>
+    <p id="basisExample" aria-live="polite">例如 6 月除息、7 月發放，股息會列入 <b>${byPayment ? 7 : 6} 月</b>。<span>切換後自動儲存，全站適用。</span></p>
+  </div>`;
+}
+
 function dividendsPage() {
-  const basis = dividendFilters.basis || settings.dividendDateBasis;
-  const d = dividendSummary(basis);
-  if (!d.rows.length) return `<section class="panel dividend-empty">
-    <div class="empty-icon" aria-hidden="true"></div>
-    <h2>尚未有可用配息資料</h2>
-    <p>同步市場資料後，系統會依除息前的持股推估每筆現金股利。</p>
-    <button class="primary" id="divSync">同步市場資料</button>
-  </section>`;
+  const d = dividendSummary();
+  if (!d.rows.length) return `<div class="dividend-page">
+    ${dividendToolbar()}
+    <section class="panel dividend-empty">
+      <div class="empty-icon" aria-hidden="true"></div>
+      <h2>尚未有可用配息資料</h2>
+      <p>同步市場資料後，系統會依除息前的持股推估每筆現金股利。</p>
+      <button class="primary" id="divSync">同步市場資料</button>
+    </section>
+  </div>`;
   const years = [...new Set(d.rows.map(row => row.basis.slice(0, 4)))].sort().reverse();
   const period = taipeiClock();
   const currentYear = String(period.year);
@@ -1979,22 +1991,8 @@ function dividendsPage() {
     : '全年預估股息除以 12，無股息月份以 0 計算。';
   const selectedStock = symbols.includes(dividendFilters.stock) ? dividendFilters.stock : '';
   const selectedMonth = dividendFilters.month ?? (year === currentYear && monthlyValues[period.month - 1] ? period.month : 0);
-  const byPayment = basis === 'PAYMENT_DATE';
   return `<div class="dividend-page">
-    <div class="dividend-toolbar">
-      <div class="dividend-actions">
-        <label class="dividend-year-picker" for="dividendYear">
-          <span>顯示年度</span><select id="dividendYear">
-            ${years.map(y => `<option value="${escapeHtml(y)}" ${y === year ? 'selected' : ''}>${escapeHtml(y)} 年</option>`).join('')}
-          </select>
-        </label>
-        <span class="dividend-count">${symbols.length} 檔配息</span>
-      </div>
-      <div class="dividend-basis" role="group" aria-label="本頁月份歸屬">
-        <button type="button" id="dividendPayment" aria-pressed="${byPayment}">依發放日</button>
-        <button type="button" id="dividendEx" aria-pressed="${!byPayment}">依除息日</button>
-      </div>
-    </div>
+    ${dividendToolbar(years, year, symbols.length)}
     <section class="panel dividend-overview" aria-label="${yearLabel} 年股息概況">
       <div class="dividend-metrics">
         <article><p>全年預估股息</p><strong>${fmt(total)}</strong></article>
@@ -2006,11 +2004,8 @@ function dividendsPage() {
       ${hasUnknownDate ? '<p class="dividend-note">發放日未確認的紀錄，暫以除息日判定入帳。</p>' : ''}
     </section>
     ${dividendDetails(yearRows, symbols, selectedMonth, selectedStock)}
-    <div class="dividend-actions dividend-help">
-      <p class="dividend-note">圖表顯示全部持股，依除息前最後交易日的持股與每股現金股利估算。全年合計包含已公告、尚未發放的股息。<br>
-        平均月股息為${averageHint}日期切換僅適用於本頁。</p>
-      <button type="button" class="secondary" data-page="settings">調整計算方式</button>
-    </div>
+    <p class="dividend-note">圖表顯示全部持股，依除息前最後交易日的持股與每股現金股利估算。全年合計包含已公告、尚未發放的股息。<br>
+      平均月股息為${averageHint}</p>
   </div>`;
 }
 
@@ -2026,6 +2021,21 @@ function bindDividendFilters() {
   }
   const month = container.querySelector('#dividendMonth');
   const stock = container.querySelector('#dividendStock');
+  for (const [id, basis] of [['dividendPayment','PAYMENT_DATE'], ['dividendEx','EX_DIVIDEND_DATE']]) {
+    container.querySelector('#' + id).addEventListener('click', uiAction(async () => {
+      if (settings.dividendDateBasis === basis) return;
+      const revision = dataRevision;
+      await saveSettingsPatch({dividendDateBasis:basis});
+      if (revision !== dataRevision || dataMaintenance) return;
+      if (page === 'dividends') {
+        const selected = document.querySelector('#dividendMonth');
+        refresh({month:selected ? Number(selected.value) : null}, '#' + id);
+      } else if (page === 'overview' || page === 'budget') {
+        refreshMarketView();
+      }
+    }, '股息歸屬方式未儲存'));
+  }
+  if (!month) return;
   container.querySelector('#dividendYear').addEventListener('change', event => {
     dividendYear = event.target.value;
     refresh({month:null, stock:''}, '#dividendYear');
@@ -2033,12 +2043,6 @@ function bindDividendFilters() {
   month.addEventListener('change', () => refresh({month:Number(month.value)}, '#dividendMonth'));
   stock.addEventListener('change', () => refresh({stock:stock.value}, '#dividendStock'));
   container.querySelector('#dividendAll')?.addEventListener('click', () => refresh({month:0}, '#dividendMonth'));
-  for (const [id, basis] of [['dividendPayment','PAYMENT_DATE'], ['dividendEx','EX_DIVIDEND_DATE']]) {
-    container.querySelector('#' + id).addEventListener('click', () => {
-      dividendYear = container.querySelector('#dividendYear').value;
-      refresh({basis, month:Number(month.value)}, '#' + id);
-    });
-  }
   container.querySelectorAll('[data-dividend-month]').forEach(button => {
     const key = button.dataset.dividendMonth;
     const selector = `[data-dividend-month="${key}"]`;
@@ -2769,7 +2773,6 @@ function bind() {
     const intervalInput=document.querySelector('#gainMilestoneInterval');
     if(!tooltipInput || tooltipInput.value==='' || !intervalInput || intervalInput.value==='')return null;
     return {
-      dividendDateBasis:document.querySelector('[name="basis"]:checked')?.value || settings.dividendDateBasis,
       trendTooltipEventLimit:normaliseTrendTooltipEventLimit(tooltipInput.value),
       showTotalAsset:document.querySelector('#showTotalAsset').checked,
       showTotalReturn:document.querySelector('#showTotalReturn').checked,
@@ -2794,9 +2797,6 @@ function bind() {
           ? normaliseGainMilestoneInterval(Number(control.value) * 10000) / 10000
           : normaliseTrendTooltipEventLimit(control.value);
         control.defaultValue = control.value;
-      }
-      if (control.name === 'basis') {
-        document.querySelector('#basisMonth').textContent = control.value === 'PAYMENT_DATE' ? '7 月' : '6 月';
       }
       scheduleSettingsSave(true);
       if(control.id==='showTotalReturn'){

@@ -3,9 +3,9 @@ const test=require('node:test');
 const {createAppFixture}=require('./support/app-fixture.cjs');
 
 function settingsControls(f) {
-  const values={basis:'PAYMENT_DATE',trendTooltipEventLimit:'9',gainMilestoneInterval:'200'};
+  const values={trendTooltipEventLimit:'9',gainMilestoneInterval:'200'};
   const switches=['showTotalAsset','showTotalReturn','showNewStockMarker','showManualBuyMarker','showRecurringInvestmentMarker','showDividendReinvestmentMarker','showStockDividendMarker'];
-  const controls=Object.entries(values).map(([id,value])=>Object.assign(f.element(id),{value,type:id==='basis'?'select':'number'}));
+  const controls=Object.entries(values).map(([id,value])=>Object.assign(f.element(id),{value,type:'number'}));
   controls.push(...switches.map(id=>Object.assign(f.element(id),{checked:false,type:'checkbox'})));
   f.element('settingsSaveStatus');
   f.collections.set('[data-setting-control]',controls);
@@ -18,8 +18,10 @@ test('settings input is captured before navigation and does not revert hidden co
   f.nodes.get('#trendTooltipEventLimit').fire('input');
   f.run("navigateToPage('overview')");
   for(const [selector] of f.nodes)if(selector!=='#root')f.nodes.delete(selector);
+  await f.run("saveSettingsPatch({dividendDateBasis:'EX_DIVIDEND_DATE'})");
   await f.run('chartSettingsAutosave.flush()');
   const saved=JSON.parse(f.storage.get('srd-file-fallback:settings'))[0];
+  assert.equal(saved.dividendDateBasis,'EX_DIVIDEND_DATE');
   assert.equal(saved.trendTooltipEventLimit,9);
   assert.equal(saved.gainMilestoneInterval,2000000);
   assert.equal(saved.showTotalAsset,false);assert.equal(saved.showTotalReturn,false);
