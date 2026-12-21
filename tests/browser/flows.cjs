@@ -206,6 +206,50 @@ test('eight routes share the page shell and keep mobile navigation and content w
   assert.equal(await community.count(), 0);
 });
 
+test('signed-in header buttons stay aligned when the save message changes', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = {
+    settings:[createDefaultSettings()], transactions:[], budgetItems:[],
+    budgetPlans:[{id:'default',selectedTarget:'NEEDS_ONLY',bufferRateBps:0}],
+  };
+  await page.route('**/api/session', route => route.fulfill({json:{user:{id:'test',name:'A'}}}));
+  await page.route('**/api/data', route => route.fulfill({json:{revision:1,data}}));
+  await page.goto(origin+'/dist/#overview');
+  await page.locator('#accountToggle').waitFor();
+  for (const [width,colorScheme] of [[1360,'dark'],[801,'light'],[800,'dark'],[320,'light']]) {
+    await page.setViewportSize({width,height:844});
+    await page.emulateMedia({colorScheme});
+    await page.waitForSelector(`html[data-theme="${colorScheme}"]`);
+    for (const route of ['overview','budget','retirement-calculator']) {
+      await page.evaluate(hash => { location.hash = hash; }, route);
+      await page.waitForSelector(`aside [aria-current="page"][data-page="${route}"]`, {state:'attached'});
+      const layouts = await page.locator('header.has-account').evaluate(header => {
+        const status = header.querySelector('#accountSaveStatus');
+        const original = status.textContent;
+        const buttons = [...header.querySelectorAll('#startBudget,.theme-trigger,#accountToggle')];
+        const samples = ['', '已儲存', '儲存中…', '試算條件尚未儲存', '儲存失敗'].map(text => {
+          status.textContent = text;
+          const boxes = buttons.filter(el => el.offsetWidth).map(el => {
+            const {top, left, height, right} = el.getBoundingClientRect();
+            return {top,left,height,right};
+          });
+          const {top,right} = status.getBoundingClientRect();
+          return {boxes,top,right,height:header.offsetHeight};
+        });
+        status.textContent = original;
+        return samples;
+      });
+      const {boxes,top,right} = layouts[0];
+      const account = boxes.at(-1);
+      assert.equal(boxes.length, 1 + Number(width > 800) + Number(route === 'budget'));
+      assert.ok(boxes.every(box => box.height === 44 && box.top === account.top), route+' at '+width);
+      assert.ok(top >= account.top + account.height && right === account.right);
+      for (const layout of layouts.slice(1)) assert.deepEqual(layout, layouts[0], route+' at '+width);
+    }
+  }
+});
+
 test('retirement chart keeps its selected year and readable details across themes, widths and recalculations', async t => {
   const page = await newPage(t);
   const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');

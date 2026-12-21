@@ -2814,15 +2814,25 @@ body.dialog-open { overscroll-behavior: none; }
 /* Account access remains secondary to the portfolio, with a native disclosure. */
 header.has-account { align-items: flex-start; }
 header.has-account > div:first-child { min-width: 0; }
+header.has-account .header-actions { align-items: flex-start; }
 .account-controls { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
-.account-disclosure { position: relative; order: 0; }
+.account-disclosure { position: relative; display: flex; }
 .account-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 5px 10px 5px 5px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; font-size: .8125rem; font-weight: 650; }
 .account-toggle:hover { background: var(--blue-wash); border-color: var(--control-line); }
 .account-avatar { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; color: var(--blue-strong); background: var(--blue-soft); border-radius: 50%; font-weight: 750; }
 .account-short-name { max-width: 110px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .account-chevron { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; }
 .account-toggle[aria-expanded="true"] .account-chevron { transform: rotate(180deg); }
-.account-save-state { order: 1; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+/* Reserve a line for the longest status so the buttons stay put during saves. */
+.account-save-state {
+  order: 1;
+  min-width: 8em;
+  min-height: 1.5em;
+  text-align: right;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.5;
+}
 .account-save-state[data-state="saving"] { color: var(--blue-strong); }
 .account-save-state[data-state="error"] { color: var(--red); font-weight: 650; }
 .account-popover { position: absolute; z-index: 25; top: calc(100% + 10px); right: 0; width: min(300px, calc(100vw - 28px)); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 36px rgba(15,23,42,.12); }
@@ -2841,7 +2851,7 @@ header.has-account > div:first-child { min-width: 0; }
   header.has-account .header-actions { justify-content: flex-end; flex-wrap: nowrap; }
   .account-toggle { justify-content: center; min-width: 44px; padding: 5px; }
   .account-short-name, .account-chevron { display: none; }
-  .account-save-state { max-width: 96px; font-size: .6875rem; text-align: right; }
+  .account-save-state { font-size: .6875rem; }
 }
 
 /* Shared retirement inflation rate and per-item opt-out. */
@@ -2991,6 +3001,7 @@ header.has-account > div:first-child { min-width: 0; }
   .budget-page-header.has-account .header-actions,
   .budget-page-header .header-actions { flex-wrap: wrap; justify-content: flex-start; width: 100%; }
   .budget-page-header .budget-add-button { flex: 1 0 auto; width: auto; }
+  .budget-page-header .account-controls { width: 44px; flex: none; }
   .budget-page-header ~ .facebook-community--mobile { margin: 16px 0 0; }
   .budget-empty { padding: 16px; }
 }
