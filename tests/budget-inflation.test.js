@@ -48,7 +48,7 @@ test('budget UI defaults to opt-in, preserves fixed expenses and saves boolean v
   assert.equal(run(`budgetItemFromForm({fields:{calculationMode:'RECURRING',adjustForInflation:'true'}}).adjustForInflation`),true);
   assert.equal(run(`budgetItemBaseMonthForSave({...budgetItems[0],adjustForInflation:true},budgetItems[0],currentYearMonth())`),'2025-09');
 });
-test('the budget bar stays empty if no active cost contributes to the chosen target', t => {
+test('the budget ring stays empty if no active cost contributes to the chosen target', t => {
   const {run} = createAppFixture(t);
   const summary = () => run('renderBudgetSummary(budgetSummary())');
   assert.match(summary(), /尚未設定/);
@@ -59,10 +59,15 @@ test('the budget bar stays empty if no active cost contributes to the chosen tar
     ]`);
   assert.equal(run('currentMonthlyTarget()'), 0);
   assert.match(summary(), /5,000 元/);
-  assert.doesNotMatch(summary(), /style="width:|NaN|Infinity/);
+  assert.doesNotMatch(summary(), /stroke-dasharray|--covered:|NaN|Infinity/);
+  assert.match(summary(), /所選生活線尚無啟用的支出/);
   run("budgetPlans=[{...budgetPlans[0],selectedTarget:'NEEDS_AND_WANTS'}]");
   assert.equal(run('currentMonthlyTarget()'), 5500);
   assert.match(summary(), /5,500 元/);
+  assert.match(summary(), /待加入持股/);
+  assert.match(summary(), /<circle class="budget-want"/);
+  assert.match(summary(), /<circle class="budget-buffer"/);
+  assert.doesNotMatch(summary(), /<circle class="budget-need"/);
   assert.doesNotMatch(summary(), /is-excluded|未計入/);
 });
 
@@ -90,4 +95,19 @@ test('budget preferences use three desktop columns and retain responsive layout'
   assert.match(css,/\.budget-goal-settings \.settings-preference-grid\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css,/@media \(min-width: 801px\) and \(max-width: 1220px\)\s*\{\s*\.budget-inflation-setting\s*\{\s*grid-column: 1 \/ -1;/);
   assert.match(css,/\.settings-preference-grid\s*\{\s*grid-template-columns: 1fr;/);
+});
+
+test('dividend coverage distinguishes missing, near-goal and surplus income on both pages', async () => {
+  const {dividendCoverage} = await import('../frontend/js/components/budget-summary.js');
+  assert.equal(dividendCoverage(null, 20000).coverage, null);
+  assert.equal(dividendCoverage(12000, 0).coverage, null);
+  assert.equal(dividendCoverage(0, 20000).label, '0%');
+  const near = dividendCoverage(19999, 20000);
+  assert.equal(near.reached, false);
+  assert.equal(near.label, '&lt;100%');
+  assert.ok(near.percent < 100);
+  const above = dividendCoverage(29000, 26400);
+  assert.equal(above.reached, true);
+  assert.equal(above.percent, 100);
+  assert.equal(above.label, '109.8%');
 });

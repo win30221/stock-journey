@@ -2,6 +2,7 @@ import { coverageLandscape } from '../components/coverage-landscape.js';
 import { createMarketBrowser } from './market-browser.js';
 import { projectionChart, bindProjectionChart, addProjectionMethodInfo } from '../components/projection-chart.js';
 import { addNumberSteppers } from '../components/number-stepper.js';
+import { budgetHighlights, budgetIcon, dividendCoverage } from '../components/budget-summary.js';
 import { renderBudgetEditor, BUDGET_CATEGORIES, BUDGET_FREQUENCIES } from '../components/budget-editor.js';
 import { normaliseMarketDividends, readMarketCache, DIVIDEND_CACHE_VERSION } from '../domain/dividends.js';
 import { normaliseSplitEvents, splitAdjustedQuantity, splitCoverageComplete } from '../domain/splits.js';
@@ -43,6 +44,8 @@ const overviewTrend = createAssetTrendChart({
   getMount:() => document.querySelector('#trendChartMount'),
 });
 let holdingTrend = null, holdingTrendTrigger = null, refreshHoldingTrend = null;
+let budgetAnnualView = false, budgetListFilter = '';
+const collapsedBudgetGroups = new Map();
 let budgetEditId = null, budgetEditorOpen = false, budgetInflationSaving = false, budgetDraft = null, budgetReorderMode = false, budgetUndoItem = null, budgetUndoTimer = null, transactionEditId = null, transactionUndoRows = [], transactionUndoTimer = null, aiImportGuideOpen = false;
 let onboardingCompletionNoticeVisible = false;
 const stockSearch = createStockSearch({ getMarketCaches:() => marketCaches, isTransactionModalOpen:() => transactionModalOpen });
@@ -212,6 +215,9 @@ function resetPageEditors() {
   transactionModalOpen=false;
   aiImportGuideOpen=false;
   budgetReorderMode=false;
+  budgetAnnualView=false;
+  budgetListFilter='';
+  collapsedBudgetGroups.clear();
   if (!formDrafts.has('budgetItemForm')) {
     budgetEditorOpen = false;
     budgetEditId = null;
@@ -413,6 +419,10 @@ function refreshMarketView() {
     }
     return;
   }
+  if (page === 'budget' && (budgetEditorOpen || document.querySelector('#budgetGoalSettings')?.contains(document.activeElement))) {
+    refreshBudgetSummary(budgetSummary());
+    return;
+  }
   // Background updates must not replace an editor or a form being filled in.
   const birthForm = document.querySelector('#overviewBirthMonthForm');
   if (transactionModalOpen || aiImportGuideOpen || budgetEditorOpen || page==='settings' || birthForm) {
@@ -552,7 +562,7 @@ function budgetPlan() { return budgetPlans[0] || null; }
 function annualBudget(item) { return calculateAnnualBudget(item); }
 function currentYearMonth() { return today().slice(0,7); }
 function currentAnnualBudget(item) { return calculateBudgetSummaryAt({selectedTarget:'NEEDS_AND_WANTS',bufferRateBps:0},[{...item,isActive:true}],{inflationRate:Number(settings.retirementInflationRate)/100,asOfMonth:currentYearMonth(),fallbackBaseMonth:currentYearMonth()}).targetAnnual; }
-function budgetSummary(asOfMonth = currentYearMonth()) { return calculateBudgetSummaryAt(budgetPlan(), budgetItems, { inflationRate:Number(settings.retirementInflationRate)/100, asOfMonth, fallbackBaseMonth:currentYearMonth() }); }
+function budgetSummary(asOfMonth = currentYearMonth(), plan = budgetPlan()) { return calculateBudgetSummaryAt(plan, budgetItems, { inflationRate:Number(settings.retirementInflationRate)/100, asOfMonth, fallbackBaseMonth:currentYearMonth() }); }
 function currentMonthlyTarget() { return budgetSummary().targetMonthly; }
 function projectionMonthlyContribution() { return normaliseProjectionSetting(settings.retirementMonthlyContribution,0,0,10000000); }
 function budgetItemCard(item, index, total) {
@@ -571,8 +581,9 @@ function budgetItemCard(item, index, total) {
     data-budget-id="${safeId}" data-budget-bucket="${escapeHtml(item.bucket)}" ${disabled ? 'disabled' : ''}>
     ${direction === 'up' ? '↑' : '↓'}</button>`;
   return `<article class="budget-item${inactive ? ' is-inactive' : ''}">
+    <span class="budget-item-icon">${budgetIcon(item.category)}</span>
     <div class="budget-item-copy">
-      <b>${itemName}</b><span class="budget-category">${BUDGET_CATEGORIES[item.category] || '其他'}</span>
+      ${budgetReorderMode ? `<b>${itemName}</b>` : `<button type="button" class="budget-edit-action" data-budget-edit="${safeId}" aria-label="編輯${itemName}"><b>${itemName}</b>${budgetIcon('edit')}</button>`}<span class="budget-category">${BUDGET_CATEGORIES[item.category] || '其他'}</span>
       ${inactive ? '<span class="budget-disabled">已停用</span>' : ''}
     </div>
     <div class="budget-item-detail">
@@ -580,13 +591,13 @@ function budgetItemCard(item, index, total) {
       <span class="budget-price-basis">${basis}</span>
       ${item.note ? `<p>${escapeHtml(item.note)}</p>` : ''}
     </div>
-    <div class="budget-item-values"><strong>${fmt(annual / 12)}<small>／月</small></strong><small>年 ${fmt(annual)}</small></div>
+    <div class="budget-item-values"><strong>${fmt(budgetAnnualView ? annual : annual / 12)}<small>／${budgetAnnualView ? '年' : '月'}</small></strong></div>
     <div class="budget-item-actions">
       ${budgetReorderMode ? `<div class="budget-order-controls">
         ${orderButton('up', '上移', index === 0)}${orderButton('down', '下移', index === total - 1)}
       </div>` : `
-      <button type="button" class="text-button budget-edit-action" data-budget-edit="${safeId}">編輯</button>
-      <button type="button" class="text-button budget-inline-toggle" data-budget-toggle="${safeId}">${toggleLabel}</button>
+      <button type="button" class="budget-inline-toggle" data-budget-toggle="${safeId}" role="switch"
+        aria-checked="${!inactive}" aria-label="啟用${itemName}" title="${toggleLabel}"><span></span></button>
       <button type="button" class="icon-danger budget-inline-delete" aria-label="刪除${itemName}" title="刪除" data-budget-delete="${safeId}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
       </button>
@@ -648,43 +659,35 @@ function contextualStepBanner(currentPage, onboarding = getOnboardingState(), sh
   return '';
 }
 function renderBudgetSummary(summary, hasItems = budgetItems.length > 0) {
-  const needsOnly = summary.plan?.selectedTarget === 'NEEDS_ONLY';
-  const rate = Number(summary.plan?.bufferRateBps || 0) / 100;
-  const parts = [
-    { key:'need', label:'基本需要', annual:summary.needsAnnual },
-    { key:'want', label:'品質想要', annual:summary.wantsAnnual, excluded:needsOnly },
-    { key:'buffer', label:'安全緩衝', annual:summary.bufferAnnual },
-  ];
-  const included = parts.filter(part => !part.excluded && part.annual > 0);
-  const segments = included.map(part =>
-    `<span class="budget-${part.key}" style="width:${part.annual / summary.targetAnnual * 100}%"></span>`
-  ).join('');
-  const breakdown = parts.map(part => {
-    const hint = part.key === 'buffer' ? `緩衝率 ${rate}%` : `年 ${fmt(part.annual)}`;
-    return `<article class="budget-${part.key}${part.excluded ? ' is-excluded' : ''}">
-      <span class="budget-key">${part.label}</span>
-      <strong>${hasItems ? fmt(part.annual / 12) : '—'}</strong>
-      ${hasItems ? `<small>${hint}</small>` : ''}
-    </article>`;
-  }).join('');
-  return `<section class="budget-summary-grid">
-    <div class="budget-total">
-      <h2>退休後每月需要<span>${needsOnly ? '最低生活線' : '理想生活線'}</span></h2>
-      <strong>${hasItems ? fmt(summary.targetMonthly) : '尚未設定'}</strong>
-      <p>${hasItems ? `每年 ${fmt(summary.targetAnnual)}，以本月幣值計算` : '新增第一筆支出後，就能看見每月目標。'}</p>
-    </div>
-    <div class="budget-composition">
-      <div class="budget-allocation" aria-hidden="true">${segments}</div>
-      <div class="budget-breakdown">${breakdown}</div>
-      ${needsOnly && hasItems ? '<p class="budget-exclusion">最低生活線未計入「品質想要」，緩衝只按基本需要計算。</p>' : ''}
-    </div>
+  if (!hasItems) return `<section class="budget-summary-grid">
+    <div class="panel budget-total"><h2>退休後每月需要</h2><div class="budget-amount">
+      <strong>尚未設定</strong><p>新增第一筆支出後，就能看見每月目標。</p></div></div>
   </section>`;
+  const selectedTarget = summary.plan?.selectedTarget === 'NEEDS_ONLY' ? 'NEEDS_AND_WANTS' : 'NEEDS_ONLY';
+  const other = budgetSummary(summary.asOfMonth, { ...summary.plan, selectedTarget });
+  const dividends = metrics().div;
+  const { incomePending } = currentYearDividends(dividends);
+  const options = {
+    average:incomePending ? null : dividends.avg,
+    pending:transactions.length ? '配息資料待同步' : '待加入持股',
+    expanded:document.querySelector('.budget-difference')?.open,
+  };
+  return `<section class="budget-summary-grid" aria-label="退休生活費摘要">${budgetHighlights(summary, other, options)}</section>`;
+}
+
+function refreshBudgetSummary(summary) {
+  const grid = document.querySelector('.budget-summary-grid');
+  if (!grid) return;
+  const focused = grid.contains(document.activeElement) ? document.activeElement : null;
+  const index = [...grid.querySelectorAll('button,summary')].indexOf(focused);
+  grid.outerHTML = renderBudgetSummary(summary);
+  bindBudgetHighlights();
+  if (index >= 0) document.querySelectorAll('.budget-summary-grid button, .budget-summary-grid summary')[index]?.focus({preventScroll:true});
 }
 
 function refreshBudgetPreferences() {
   const summary = budgetSummary();
-  const grid = document.querySelector('.budget-summary-grid');
-  if (grid) grid.outerHTML = renderBudgetSummary(summary);
+  refreshBudgetSummary(summary);
   const rate = Number(summary.plan?.bufferRateBps || 0) / 100;
   for (const button of document.querySelectorAll('[data-buffer-rate]')) {
     const selected = Number(button.dataset.bufferRate) === rate;
@@ -708,14 +711,19 @@ function budgetListSection(bucket, title, items, annual, excluded = false) {
   const rows = items.map((item, index) => budgetItemCard(item, index, items.length)).join('');
   const active = items.filter(item => item.isActive !== false).length;
   const count = active === items.length ? `${active} 項` : `已啟用 ${active}／${items.length} 項`;
-  return `<section class="budget-list-section budget-${bucket === 'NEED' ? 'need' : 'want'}" aria-labelledby="budget-list-${bucket}">
-    <div class="budget-list-section-heading">
-      <h3 class="budget-key" id="budget-list-${bucket}">${title}</h3>
+  const hidden = budgetListFilter && budgetListFilter !== bucket;
+  const defaultCollapsed = bucket === 'WANT' && budgetItems.some(item => item.bucket === 'NEED');
+  const collapsed = !budgetReorderMode && (collapsedBudgetGroups.get(bucket) ?? defaultCollapsed);
+  return `<section class="budget-list-section budget-${bucket === 'NEED' ? 'need' : 'want'}" aria-labelledby="budget-list-${bucket}" ${hidden ? 'hidden' : ''}>
+    <h3 id="budget-list-${bucket}"><button type="button" class="budget-list-section-heading"
+      data-budget-group="${bucket}" aria-expanded="${!collapsed}" aria-controls="budget-items-${bucket}">
+      <span class="budget-key">${title}</span>
       <span>${count}</span>
       ${bucket === 'WANT' && items.length ? `<span class="budget-group-exclusion" ${excluded ? '' : 'hidden'}>未計入目標</span>` : ''}
-      ${items.length ? `<b>每月 ${fmt(annual / 12)}</b>` : ''}
-    </div>
-    <div class="budget-items">${rows || `<p class="budget-filter-empty">尚未有${title}項目。</p>`}</div>
+      ${items.length ? `<b>${fmt(budgetAnnualView ? annual : annual / 12)}</b>` : ''}
+      ${budgetIcon('down')}
+    </button></h3>
+    <div class="budget-items" id="budget-items-${bucket}" ${collapsed ? 'hidden' : ''}>${rows || `<p class="budget-filter-empty">尚未有${title}項目。</p>`}</div>
   </section>`;
 }
 
@@ -727,12 +735,20 @@ function budgetList(summary) {
   return `<section class="panel budget-list">
     <div class="panel-title">
       <h2>生活支出項目</h2>
-      ${canSort || budgetReorderMode ? `<button class="secondary budget-reorder-button" type="button"
-        data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetReorderMode ? '完成排序' : '調整順序'}</button>` : ''}
+      <div class="budget-list-actions">
+        <div class="budget-tabs" role="group" aria-label="支出金額週期">
+          <button type="button" data-budget-period="month" aria-pressed="${!budgetAnnualView}">月均</button>
+          <button type="button" data-budget-period="year" aria-pressed="${budgetAnnualView}">全年</button>
+        </div>
+        ${canSort || budgetReorderMode ? `<button class="text-button budget-reorder-button" type="button"
+          data-budget-reorder aria-pressed="${budgetReorderMode}">${budgetIcon(budgetReorderMode ? 'check' : 'sort')}${budgetReorderMode ? '完成排序' : '調整順序'}</button>` : ''}
+      </div>
     </div>
+    ${budgetListFilter ? '<button type="button" class="text-button" data-budget-filter="">顯示全部支出 ×</button>' : ''}
     ${budgetReorderMode ? '<p class="budget-sort-hint">用上下箭頭調整同一類別內的順序，完成後點「完成排序」。</p>' : ''}
     ${budgetListSection('NEED', '基本需要', needs, summary.needsAnnual)}
     ${budgetListSection('WANT', '品質想要', wants, summary.wantsAnnual, summary.plan.selectedTarget === 'NEEDS_ONLY')}
+    <button type="button" class="text-button budget-list-add">＋ 新增支出</button>
   </section>`;
 }
 
@@ -1074,12 +1090,7 @@ function overviewCoverage(dividends, incomePending) {
   const target = currentMonthlyTarget();
   const avg = incomePending ? null : dividends.avg;
   const hasGoal = target > 0;
-  const coverage = avg != null && hasGoal ? avg / target * 100 : null;
-  const reached = coverage != null && coverage >= 100;
-  const percent = Math.min(coverage ?? 0, 100);
-  // Avoid rounding a near miss up to a summit the user hasn't reached.
-  const nearGoal = coverage != null && !reached && Number(coverage.toFixed(1)) === 100;
-  const label = nearGoal ? '&lt;100%' : coverage == null ? '' : `${Number(coverage.toFixed(1))}%`;
+  const { coverage, reached, percent, nearGoal, label } = dividendCoverage(avg, target);
   const pending = !transactions.length ? '待加入持股' : '待同步';
   const period = dividends.elapsedMonths === 1 ? '今年 1 月' : `今年 1 月至 ${dividends.elapsedMonths} 月`;
   const gap = reached ? '每月多出' : '每月還差';
@@ -1219,10 +1230,15 @@ function overviewMetrics(m, { currentYear, yearRows, incomePending }) {
   </section>`;
 }
 
-function overviewSummary(m) {
+function currentYearDividends(dividends) {
   const currentYear = String(taipeiClock().year);
-  const yearRows = m.div.rows.filter(row => row.basis.startsWith(currentYear));
+  const yearRows = dividends.rows.filter(row => row.basis.startsWith(currentYear));
   const incomePending = !transactions.length || (!yearRows.length && !dividendForecast().coverageComplete);
+  return { currentYear, yearRows, incomePending };
+}
+
+function overviewSummary(m) {
+  const { currentYear, yearRows, incomePending } = currentYearDividends(m.div);
   return `${overviewCoverage(m.div, incomePending)}
     ${overviewMetrics(m, { currentYear, yearRows, incomePending })}`;
 }
@@ -2112,6 +2128,8 @@ async function saveBudgetItem(event) {
     isActive:existing?.isActive ?? true, sortOrder, createdAt:existing?.createdAt || now, updatedAt:now,
   };
   await budgetItemRepository.save(record);
+  budgetListFilter = '';
+  collapsedBudgetGroups.set(record.bucket, false);
   formDrafts.discard('budgetItemForm');
   budgetEditId = null;
   budgetDraft = null;
@@ -2221,7 +2239,17 @@ async function deleteBudgetItem(id) {
   await load();
   toast(`已刪除「${item.name}」`);
 }
-async function restoreBudgetItem() { if(!budgetUndoItem)return;await budgetItemRepository.save(budgetUndoItem);budgetUndoItem=null;clearTimeout(budgetUndoTimer);await load();toast('已復原預算項目'); }
+async function restoreBudgetItem() {
+  if (!budgetUndoItem) return;
+  const item = budgetUndoItem;
+  await budgetItemRepository.save(item);
+  budgetListFilter = '';
+  collapsedBudgetGroups.set(item.bucket, false);
+  budgetUndoItem = null;
+  clearTimeout(budgetUndoTimer);
+  await load();
+  toast('已復原預算項目');
+}
 async function moveBudgetItem(id, direction, bucket) {
   const visible=orderedBudgetItems(budgetItems).filter(item=>item.bucket===bucket);
   const currentIndex=visible.findIndex(item=>item.id===id), targetIndex=currentIndex+(direction==='up'?-1:1);
@@ -2271,7 +2299,57 @@ function openBudgetFromNavigation(button) {
   navigateToPage('budget');
   if (button.dataset.budgetIntent === 'add') return startBudgetItem();
 }
+function bindBudgetHighlights() {
+  const grid = document.querySelector('.budget-summary-grid');
+  if (!grid) return;
+  for (const button of grid.querySelectorAll('[data-budget-target]')) {
+    button.addEventListener('click',uiAction(async () => {
+      await setBudgetTargetMode(button.dataset.budgetTarget);
+      if (page === 'budget' && !button.isConnected && document.activeElement === document.body) {
+        const parent = button.classList.contains('budget-choice') ? '.budget-comparison' : '.budget-total';
+        document.querySelector(`${parent} [data-budget-target="${button.dataset.budgetTarget}"]`)?.focus({preventScroll:true});
+      }
+    }));
+  }
+  for (const button of grid.querySelectorAll('[data-budget-buffer]')) {
+    button.addEventListener('click', () => {
+      document.querySelector('#budgetGoalSettings').open = true;
+      const input = document.querySelector('#customBufferRate');
+      input.scrollIntoView({block:'center'});
+      input.focus({preventScroll:true});
+    });
+  }
+}
+
 function bindBudgetPage() {
+  bindBudgetHighlights();
+  document.querySelector('.budget-list-add')?.addEventListener('click',startBudgetItem);
+  document.querySelector('.budget-page')?.addEventListener('click', event => {
+    const filter = event.target.closest('[data-budget-filter]');
+    if (!filter) return;
+    budgetListFilter = filter.dataset.budgetFilter;
+    if (budgetListFilter) collapsedBudgetGroups.set(budgetListFilter, false);
+    render();
+    const heading = document.querySelector('.budget-list-section:not([hidden]) [data-budget-group]');
+    heading?.focus({preventScroll:true});
+    document.querySelector('.budget-list')?.scrollIntoView({block:'start'});
+  });
+  for (const button of document.querySelectorAll('[data-budget-group]')) {
+    button.addEventListener('click', () => {
+      const bucket = button.dataset.budgetGroup;
+      const collapse = button.getAttribute('aria-expanded') === 'true';
+      collapsedBudgetGroups.set(bucket, collapse);
+      document.querySelector(`#budget-items-${bucket}`).hidden = collapse;
+      button.setAttribute('aria-expanded', String(!collapse));
+    });
+  }
+  for (const button of document.querySelectorAll('[data-budget-period]')) {
+    button.addEventListener('click', () => {
+      budgetAnnualView = button.dataset.budgetPeriod === 'year';
+      render();
+      document.querySelector('[data-budget-period][aria-pressed="true"]')?.focus({preventScroll:true});
+    });
+  }
   for (const menu of document.querySelectorAll('.budget-item-menu')) {
     menu.addEventListener('keydown', event => {
       if (event.key === 'Escape' && menu.open) {
@@ -2296,6 +2374,7 @@ function bindBudgetPage() {
   document.querySelector('#startBudget')?.addEventListener('click',startBudgetItem);
   document.querySelector('[data-budget-reorder]')?.addEventListener('click',()=>{
     budgetReorderMode=!budgetReorderMode;
+    budgetListFilter='';
     render();
     requestAnimationFrame(()=>document.querySelector('[data-budget-reorder]')?.focus({preventScroll:true}));
   });

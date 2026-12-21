@@ -340,12 +340,14 @@ test('budget composition tracks the selected target, buffer and active items on 
   await page.goto(pathToFileURL(path.join(root, 'frontend/index.html')).href+'#budget');
   const total = page.locator('.budget-total strong');
   await total.filter({hasText:'20,000 元'}).waitFor();
-  const bar = page.locator('.budget-allocation');
-  const parts = () => bar.locator('span').evaluateAll(nodes => nodes.map(el => el.className));
+  const ring = page.locator('.budget-allocation');
+  const parts = () => ring.locator('circle[class]').evaluateAll(nodes => nodes.map(el => el.getAttribute('class')));
   assert.deepEqual(await parts(), ['budget-need','budget-want']);
-  const share = await bar.evaluate(el => el.firstElementChild.getBoundingClientRect().width / el.getBoundingClientRect().width);
+  assert.equal(await ring.locator('b').innerText(), '90.0%');
+  const share = await ring.locator('.budget-need').evaluate(el => parseFloat(el.getAttribute('stroke-dasharray')) / 100);
   assert.ok(Math.abs(share - .9) < .001);
-  await page.locator('#budgetGoalSettings summary').click();
+  await page.locator('.budget-composition [data-budget-buffer]').first().click();
+  assert.ok(await page.locator('#customBufferRate').evaluate(el => el === document.activeElement));
   await page.locator('[data-buffer-rate="10"]').click();
   await total.filter({hasText:'22,000 元'}).waitFor();
   assert.deepEqual(await parts(), ['budget-need','budget-want','budget-buffer']);
@@ -356,6 +358,27 @@ test('budget composition tracks the selected target, buffer and active items on 
   assert.match(await page.locator('.budget-breakdown .is-excluded').innerText(), /2,000 元/);
   assert.match(await page.locator('.budget-exclusion').innerText(), /未計入/);
   assert.ok(await page.locator('.budget-group-exclusion').isVisible());
+  await page.locator('.budget-difference summary').click();
+  assert.match(await page.locator('.budget-difference p').innerText(), /額外安全緩衝 200 元.*26,400 元/);
+  await page.locator('.budget-choice').last().click();
+  await total.filter({hasText:'22,000 元'}).waitFor();
+  assert.equal(await page.locator('#budgetTargetMode').inputValue(), 'NEEDS_AND_WANTS');
+  await page.locator('.budget-total [data-budget-target="NEEDS_ONLY"]').click();
+  await total.filter({hasText:'19,800 元'}).waitFor();
+  assert.ok(await page.locator('.budget-difference p').isVisible());
+  const wants = page.locator('[data-budget-group="WANT"]');
+  assert.equal(await wants.getAttribute('aria-expanded'), 'false');
+  await page.locator('[data-budget-filter="WANT"]').click();
+  assert.equal(await wants.getAttribute('aria-expanded'), 'true');
+  assert.ok(await page.locator('#budget-list-NEED').isHidden());
+  await page.locator('[data-budget-period="year"]').click();
+  assert.match(await wants.innerText(), /24,000 元/);
+  await page.locator('[data-budget-period="month"]').click();
+  assert.match(await wants.innerText(), /2,000 元/);
+  await page.locator('.budget-list [data-budget-filter]').click();
+  await wants.click();
+  assert.ok(await page.locator('#budget-items-WANT').isHidden());
+  assert.ok(await page.locator('#budget-items-NEED').isVisible());
   for (const width of [1360,805,390,320]) {
     const colorScheme = width === 805 || width === 390 ? 'dark' : 'light';
     await page.setViewportSize({width,height:900});
@@ -364,7 +387,13 @@ test('budget composition tracks the selected target, buffer and active items on 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     assert.ok(await page.locator('.budget-summary-grid, .budget-item, .buffer-controls')
       .evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)));
-    await assertThinFrame(page.locator('.budget-summary-grid'));
+    for (const panel of ['.budget-total','.budget-composition','.budget-comparison']) {
+      await assertThinFrame(page.locator(panel));
+    }
+    const left = await page.locator('.budget-total').boundingBox();
+    const right = await page.locator('.budget-composition').boundingBox();
+    if (width === 1360) assert.ok(left.x + left.width <= right.x);
+    if (width <= 390) assert.ok(left.y + left.height <= right.y);
     assert.ok(await page.locator('.budget-breakdown .budget-buffer strong').isVisible());
   }
   const first = page.locator('.budget-item').first();
@@ -389,6 +418,13 @@ test('budget composition tracks the selected target, buffer and active items on 
   await page.getByRole('button', {name:'刪除項目',exact:true}).click();
   await total.filter({hasText:'13,200 元'}).waitFor();
   await page.locator('#undoBudgetDelete').click();
+  await total.filter({hasText:'19,800 元'}).waitFor();
+  await first.locator('[data-budget-edit]').click();
+  await page.locator('#budgetAmount').fill('7300');
+  await page.locator('[data-budget-period="year"]').click();
+  await page.locator('[data-budget-filter="WANT"]').click();
+  assert.equal(await page.locator('#budgetAmount').inputValue(), '7300');
+  await page.locator('#cancelBudgetEdit').click();
   await total.filter({hasText:'19,800 元'}).waitFor();
 });
 
@@ -1153,6 +1189,7 @@ test('populated overview shares its day/night scene and retirement result across
   await page.goBack();
   await page.locator('.goal-summary button').click();
   await page.locator('.budget-page').waitFor();
+  assert.match(await page.locator('.budget-coverage').innerText(), /50%[\s\S]*平均月股息 15,000 元[\s\S]*每月還差 15,000 元/);
 });
 
 test('public pages share the overview mountain without JavaScript in both themes', async t => {
