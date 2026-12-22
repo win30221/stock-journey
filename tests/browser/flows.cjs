@@ -1246,6 +1246,80 @@ test('public SEO content is readable before JavaScript runs', async t => {
   assert.equal(await page.locator('.shell').count(), 0);
 });
 
+test('signed-in reloads never paint the homepage, even before the bundle runs', async t => {
+  const page = await newPage(t);
+  const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');
+  const data = {
+    settings:[createDefaultSettings()], transactions:[], budgetItems:[],
+    budgetPlans:[{ id:'default', selectedTarget:'NEEDS_ONLY', bufferRateBps:0 }],
+  };
+  let reads = 0;
+  const sessions = [];
+  let holdSession, holdBundle;
+  await page.addInitScript(() => {
+    window.homeFrames = 0;
+    function checkFrame() {
+      if (document.querySelector('.home')?.getClientRects().length) window.homeFrames++;
+      if (!document.querySelector('.shell')) requestAnimationFrame(checkFrame);
+    }
+    requestAnimationFrame(checkFrame);
+  });
+  await page.route('**/app.bundle.js*', async route => {
+    await holdBundle;
+    await route.continue();
+  });
+  await page.route('**/api/session', async route => {
+    sessions.push(route.request().headers()['x-session-snapshot']);
+    await holdSession;
+    await route.fulfill({ json:{
+      user:{ id:'test', name:'測試帳號' }, snapshot:{ revision:3, data },
+    } });
+  });
+  await page.route('**/api/data', route => {
+    reads++;
+    return route.fulfill({ json:{ revision:3, data } });
+  });
+  const url = origin+'/dist/#budget';
+  await page.goto(url);
+  await page.locator('.budget-page').waitFor();
+  assert.equal(await page.evaluate(() => window.homeFrames), 0);
+  const bundle = Promise.withResolvers();
+  const session = Promise.withResolvers();
+  holdBundle = bundle.promise;
+  holdSession = session.promise;
+  const started = page.waitForRequest('**/api/session');
+  await page.reload({ waitUntil:'commit' });
+  await started;
+  await page.locator('#sessionLoading').waitFor();
+  assert.equal(await page.locator('.home').isVisible(), false);
+  bundle.resolve();
+  await page.waitForLoadState('domcontentloaded');
+  assert.equal(await page.locator('.home').isVisible(), false);
+  assert.equal(await page.locator('.shell').count(), 0);
+  session.resolve();
+  await page.locator('.budget-page').waitFor();
+  assert.equal(await page.evaluate(() => window.homeFrames), 0);
+  assert.equal(await page.locator('h1').innerText(), '退休生活預算');
+  assert.equal(page.url(), url);
+  assert.deepEqual(sessions, ['1', '1']);
+  assert.equal(reads, 0);
+});
+
+test('startup failure releases the loading view and offers a retry', async t => {
+  const page = await newPage(t);
+  await page.route('**/api/session', route => route.abort());
+  const bookmark = origin+'/dist/#transactions';
+  await page.goto(bookmark);
+  await page.locator('#retryLogin').waitFor();
+  assert.match(await page.locator('#loginStatus').innerText(), /檢查網路/);
+  assert.equal(await page.locator('#sessionLoading').isVisible(), false);
+  await page.route('**/app.bundle.js*', route => route.abort());
+  await page.locator('#retryLogin').click();
+  await page.locator('#loginStatus').filter({ hasText:'無法載入網站程式' }).waitFor();
+  assert.equal(await page.locator('#retryLogin').isVisible(), true);
+  assert.equal(page.url(), bookmark);
+});
+
 test('visitors can read, migrate, sign in to a bookmarked route, and sign out', async t => {
   const page = await newPage(t);
   const { createDefaultSettings } = await import('../../frontend/js/app/settings.js');

@@ -81,13 +81,26 @@ export function validateAccountData(data) {
   return serialized;
 }
 
-async function requireSession(request, db, now) {
+async function requireSession(request, db, now, includeSnapshot = false) {
   const token = cookieValue(request, SESSION_COOKIE);
   if (!/^[a-f0-9]{64}$/.test(token)) throw apiError(401, '請重新使用 Google 登入；尚未儲存的輸入請先保留');
   const hash = await tokenHash(token);
-  const user = await db.prepare('SELECT users.id, users.name, users.email FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ? AND sessions.expires_at > ?').bind(hash, now).first();
-  if (!user) throw apiError(401, '登入已過期，請重新登入；尚未儲存的輸入請先保留');
-  return { user, hash };
+  // Resolve the identity and its initial revision in one consistent D1 read.
+  const row = await db.prepare(`
+    SELECT users.id, users.name, users.email
+      ${includeSnapshot ? ', account_data.revision, account_data.payload' : ''}
+    FROM sessions JOIN users ON users.id = sessions.user_id
+      ${includeSnapshot ? 'LEFT JOIN account_data ON account_data.user_id = users.id' : ''}
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  `).bind(hash, now).first();
+  if (!row) throw apiError(401, '登入已過期，請重新登入；尚未儲存的輸入請先保留');
+  const user = { id:row.id, name:row.name, email:row.email };
+  if (!includeSnapshot) return { user };
+  if (request.headers.has('X-Account-ID') && request.headers.get('X-Account-ID') !== user.id) {
+    throw apiError(409, '登入帳號已變更，請重新整理');
+  }
+  if (row.payload == null) throw apiError(500, '帳號資料尚未建立');
+  return { user, snapshot:{ revision:row.revision, data:JSON.parse(row.payload) } };
 }
 
 export async function handleApi(request, env, { verifyCredential = verifyGoogleCredential, now = Date.now() } = {}) {
@@ -132,8 +145,11 @@ export async function handleApi(request, env, { verifyCredential = verifyGoogleC
       await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run();
       return jsonResponse({ ok:true }, 200, [authCookie(SESSION_COOKIE, '', 0)]);
     }
+    if (path === '/api/session' && method === 'GET') {
+      const includeSnapshot = request.headers.get('X-Session-Snapshot') === '1';
+      return jsonResponse(await requireSession(request, env.DB, now, includeSnapshot));
+    }
     const { user } = await requireSession(request, env.DB, now);
-    if (path === '/api/session' && method === 'GET') return jsonResponse({ user });
     if (request.headers.get('X-Account-ID') !== user.id) throw apiError(409, '登入帳號已變更，請先保留輸入，再重新整理');
     if (path === '/api/data' && method === 'GET') {
       const record = await env.DB.prepare('SELECT revision, payload FROM account_data WHERE user_id = ?').bind(user.id).first();

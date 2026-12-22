@@ -24,7 +24,7 @@ import { createCsvImporter } from './import-transactions.js';
 import { createStockSearch } from './stock-search.js';
 import { waitForPersonalWrites, addTransactionImport, patchBudgetPlan, budgetItemRepository, budgetPlanRepository, marketCacheRepository, replaceBrowserData, settingsRepository, transactionRepository, useCloudDataStore, readPersonalBackup, readLocalPersonalData } from '../repositories/browser.js';
 import { createCloudDataStore } from '../repositories/cloud.js';
-import { isCloudMode, cloudRequest, loadGoogleSignIn } from './cloud-session.js';
+import { isCloudMode, cloudRequest, readCloudSession, loadGoogleSignIn } from './cloud-session.js';
 import { fetchFinMindData } from '../services/finmind.js';
 import { confirmDestructive } from '../components/confirmation.js';
 import { createAssetTrendChart } from '../components/asset-trend-chart.js';
@@ -3180,7 +3180,7 @@ async function exportLocalAccountBackup() {
 function startCloudSession() {
   if (cloudSessionStart) return cloudSessionStart;
   cloudSessionStart = (async () => {
-    // Keep the public HTML in place until the authenticated dashboard renders.
+    const finishSessionCheck = () => document.documentElement?.classList.remove('checking-session');
     // Section navigation must not replace a bookmarked dashboard hash.
     const navigation = document.querySelector('.home nav');
     if (navigation) navigation.hidden = false;
@@ -3206,11 +3206,12 @@ function startCloudSession() {
       const retry = document.querySelector('#retryLogin');
       if (retry) retry.hidden = false;
     };
-    const activate = async user => {
+    const activate = async (user, initialSnapshot) => {
       cloudUser = user;
       document.title = '存股退休儀表板';
       globalThis.scrollTo?.(0, 0);
       accountStore = createCloudDataStore({
+        initialSnapshot,
         request:(path, options) => cloudRequest(path, { ...options, accountId:user.id }),
         onWriteState:updateAccountSaveState,
       });
@@ -3219,11 +3220,13 @@ function startCloudSession() {
     };
     try {
       try {
-        const session = await cloudRequest('/api/session');
-        await activate(session.user);
+        const session = await readCloudSession();
+        await activate(session.user, session.snapshot);
         return;
       } catch (error) {
         if (error.status !== 401) throw error;
+      } finally {
+        finishSessionCheck();
       }
       const config = await cloudRequest('/api/config');
       await loadGoogleSignIn();

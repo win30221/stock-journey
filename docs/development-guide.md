@@ -10,6 +10,8 @@ Cloudflare 連線版的 Search Console 驗證檔在 `frontend/public/`，由 `sc
 
 Cloudflare 使用 `frontend/public/index.html` 作為首頁範本。公開介紹、登入容器和舊版備份入口在同一個 `#root`，未登入時保留靜態文字，登入並載入個人資料後由 dashboard 接管。首頁導覽用按鈕捲動以保留原有 hash 書籤。公開樣式限於 `.home`。GitHub Pages 與直接開檔仍以 `frontend/index.html` 啟動原本的本機流程。兩種建置的明確發布清單見 `scripts/build-pages.cjs`。
 
+連線版在首頁首屏繪製前套用 `checking-session`，並行下載主程式與查詢 `GET /api/session`。請求帶 `X-Session-Snapshot: 1` 時，後端用一次 D1 查詢讀取有效 session 對應的使用者、資料與 revision。頁面啟動時同步接手這個請求並移除暫存參照，快照只留在記憶體。已登入者依目前 hash 直接渲染內頁，401 顯示公開首頁，連線或程式載入失敗時提供重試。未啟用 JavaScript 仍能閱讀首頁。舊版 API 只回傳使用者時，沿用帶帳號識別的 `GET /api/data`。後續的匯出與寫入仍驗證帳號，寫入仍檢查 revision。
+
 本分支 main 是 Google 登入與 D1 連線版，前端仍是原生 JavaScript，沒有 React／Next.js 執行環境。Pages 發布版先確認 session，再注入雲端 repository；本機 HTML 保留本機模式。使用者開啟 `frontend/index.html`，載入由來源模組產生的 `frontend/app.bundle.js`；資料透過瀏覽器 repository 存在 IndexedDB 或本機儲存。
 
 ```mermaid
