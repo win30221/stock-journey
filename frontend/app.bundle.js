@@ -3630,9 +3630,9 @@
 
   // js/repositories/cloud.js
   function createCloudDataStore({ request, onWriteState = () => {
-  } }) {
-    let snapshot = null;
-    let revision = null;
+  }, initialSnapshot }) {
+    let snapshot = initialSnapshot?.data ?? null;
+    let revision = initialSnapshot?.revision ?? null;
     let initialRead = null;
     let writes = Promise.resolve();
     let pendingWrites = 0;
@@ -3646,6 +3646,7 @@
       }
     }
     async function read() {
+      if (snapshot !== null) return;
       if (!initialRead) {
         initialRead = request("/api/data").then((result) => {
           snapshot = result.data;
@@ -3771,6 +3772,17 @@
     } catch {
       throw Error("無法連線雲端。請保留輸入；若儲存結果不明，重新整理確認後再操作");
     }
+    return parseCloudResponse(response);
+  }
+  async function readCloudSession() {
+    const pending = globalThis.stockJourneySession;
+    delete globalThis.stockJourneySession;
+    if (!pending) return cloudRequest("/api/session");
+    const response = await pending;
+    if (!response) throw Error("無法確認登入狀態，請檢查網路後重試");
+    return parseCloudResponse(response);
+  }
+  async function parseCloudResponse(response) {
     let result;
     try {
       result = await response.json();
@@ -8065,6 +8077,7 @@ date,acquisition_type,symbol,quantity,price,fee
   function startCloudSession() {
     if (cloudSessionStart) return cloudSessionStart;
     cloudSessionStart = (async () => {
+      const finishSessionCheck = () => document.documentElement?.classList.remove("checking-session");
       const navigation = document.querySelector(".home nav");
       if (navigation) navigation.hidden = false;
       for (const button of document.querySelectorAll(".home [data-scroll]")) {
@@ -8089,11 +8102,12 @@ date,acquisition_type,symbol,quantity,price,fee
         const retry = document.querySelector("#retryLogin");
         if (retry) retry.hidden = false;
       };
-      const activate = async (user) => {
+      const activate = async (user, initialSnapshot) => {
         cloudUser = user;
         document.title = "存股退休儀表板";
         globalThis.scrollTo?.(0, 0);
         accountStore = createCloudDataStore({
+          initialSnapshot,
           request: (path, options) => cloudRequest(path, { ...options, accountId: user.id }),
           onWriteState: updateAccountSaveState
         });
@@ -8102,11 +8116,13 @@ date,acquisition_type,symbol,quantity,price,fee
       };
       try {
         try {
-          const session = await cloudRequest("/api/session");
-          await activate(session.user);
+          const session = await readCloudSession();
+          await activate(session.user, session.snapshot);
           return;
         } catch (error) {
           if (error.status !== 401) throw error;
+        } finally {
+          finishSessionCheck();
         }
         const config = await cloudRequest("/api/config");
         await loadGoogleSignIn();

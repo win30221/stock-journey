@@ -15,6 +15,20 @@ export async function cloudRequest(path, { method = 'GET', body, accountId } = {
   } catch {
     throw Error('無法連線雲端。請保留輸入；若儲存結果不明，重新整理確認後再操作');
   }
+  return parseCloudResponse(response);
+}
+
+export async function readCloudSession() {
+  // Older HTML and direct module consumers still use the original two reads.
+  const pending = globalThis.stockJourneySession;
+  delete globalThis.stockJourneySession;
+  if (!pending) return cloudRequest('/api/session');
+  const response = await pending;
+  if (!response) throw Error('無法確認登入狀態，請檢查網路後重試');
+  return parseCloudResponse(response);
+}
+
+async function parseCloudResponse(response) {
   let result;
   try {
     result = await response.json();

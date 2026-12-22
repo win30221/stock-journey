@@ -21,6 +21,32 @@
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="preload" as="script" href="./app.bundle.js" />
+    <style>
+      .checking-session #root > .home { display: none; }
+      #sessionLoading { display: none; }
+      .checking-session #sessionLoading {
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        color: var(--muted);
+      }
+    </style>
+    <script>
+      // Resolve the session in parallel with the bundle, before the first paint.
+      document.documentElement.classList.add('checking-session');
+      window.stockJourneySession = fetch('/api/session', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json', 'X-Session-Snapshot': '1' },
+        signal: AbortSignal.timeout(20000)
+      }).then(response => {
+        if (response.status === 401) document.documentElement.classList.remove('checking-session');
+        return response;
+      }).catch(() => null);
+    </script>
     <script src="./theme.js"></script>
     <link rel="stylesheet" href="./theme.css" />
     <link rel="stylesheet" href="./styles.css" />
@@ -38,6 +64,10 @@
   </head>
   <body>
     <div id="root">
+      <div id="sessionLoading" role="status">
+        <img src="./mark.svg" width="32" height="32" alt="" />
+        正在載入…
+      </div>
       <main class="home">
         <div class="home-bar">
           <div class="home-wrap">
@@ -125,5 +155,16 @@
     </div>
     <div id="toast" role="status" aria-live="polite"></div>
     <script src="./app.bundle.js"></script>
+    <script>
+      // The bundle takes ownership of the request synchronously when it starts.
+      if (window.stockJourneySession) {
+        delete window.stockJourneySession;
+        document.documentElement.classList.remove('checking-session');
+        document.getElementById('loginStatus').textContent = '無法載入網站程式，請重新整理後重試。';
+        const retry = document.getElementById('retryLogin');
+        retry.hidden = false;
+        retry.addEventListener('click', () => location.reload());
+      }
+    </script>
   </body>
 </html>

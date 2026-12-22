@@ -1,8 +1,8 @@
 // A page owns one account snapshot. A revision conflict requires a reload;
 // retrying never silently overwrites another device's changes.
-export function createCloudDataStore({ request, onWriteState = () => {} }) {
-  let snapshot = null;
-  let revision = null;
+export function createCloudDataStore({ request, onWriteState = () => {}, initialSnapshot }) {
+  let snapshot = initialSnapshot?.data ?? null;
+  let revision = initialSnapshot?.revision ?? null;
   let initialRead = null;
   let writes = Promise.resolve();
   let pendingWrites = 0;
@@ -18,6 +18,7 @@ export function createCloudDataStore({ request, onWriteState = () => {} }) {
   }
 
   async function read() {
+    if (snapshot !== null) return;
     if (!initialRead) {
       initialRead = request('/api/data').then(result => {
         snapshot = result.data;

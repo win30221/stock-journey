@@ -43,9 +43,13 @@ async function apiFixture(t) {
     if (!['alice', 'bob'].includes(credential)) throw Error('invalid');
     return { id:credential, name:credential, email:`${credential}@example.com` };
   } };
-  async function call(path, { method = 'GET', body, cookie = '', accountId, origin = 'https://stocks.example' } = {}) {
+  async function call(path, { method = 'GET', body, cookie = '', accountId, includeSnapshot = false, origin = 'https://stocks.example' } = {}) {
     return handleApi(new Request(`https://stocks.example/api/${path}`, {
-      method, headers:{ Cookie:cookie, Origin:origin, 'Content-Type':'application/json', ...(accountId ? { 'X-Account-ID':accountId } : {}) },
+      method, headers:{
+        Cookie:cookie, Origin:origin, 'Content-Type':'application/json',
+        ...(accountId ? { 'X-Account-ID':accountId } : {}),
+        ...(includeSnapshot ? { 'X-Session-Snapshot':'1' } : {}),
+      },
       body:body === undefined ? undefined : JSON.stringify(body),
     }), env, options);
   }
@@ -79,6 +83,52 @@ test('D1 API isolates accounts, compares revisions and atomically replaces/resto
   assert.deepEqual((await (await get(alice, 'alice')).json()).data, data);
   assert.equal((await call('data', { method:'PUT', cookie:alice, accountId:'alice', body:{ revision:1, data:initial.data } })).status, 200);
   assert.deepEqual((await (await get(alice, 'alice')).json()).data, initial.data);
+});
+
+test('session snapshots are opt-in, bound to the active account and never cached', async t => {
+  const { call, login, sqlite, env, handleApi, options } = await apiFixture(t);
+  const cookie = await login('alice');
+  const bob = await login('bob');
+  const read = (cookie, accountId) => call('session', { cookie, accountId, includeSnapshot:true });
+  assert.equal((await read('')).status, 401);
+  const user = { id:'alice', name:'alice', email:'alice@example.com' };
+  assert.deepEqual(await (await call('session', { cookie })).json(), { user });
+  const initial = await (await read(cookie)).json();
+  assert.equal(initial.snapshot.revision, 0);
+  const data = { ...initial.snapshot.data, settings:[{ id:'default', currentAge:40 }] };
+  const saved = await call('data', { method:'PUT', body:{ data, revision:0 }, cookie, accountId:'alice' });
+  assert.equal(saved.status, 200);
+  const response = await read(cookie);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await response.json(), { user, snapshot:{ data, revision:1 } });
+  assert.equal((await read(cookie, 'bob')).status, 409);
+  assert.deepEqual((await (await read(bob)).json()).snapshot, initial.snapshot);
+  const expired = await handleApi(new Request('https://stocks.example/api/session', {
+    headers:{ Cookie:cookie, 'X-Session-Snapshot':'1' },
+  }), env, { ...options, now:options.now + 8 * 86400000 });
+  assert.equal(expired.status, 401);
+  sqlite.prepare('DELETE FROM account_data WHERE user_id = ?').run('alice');
+  assert.equal((await read(cookie)).status, 500);
+});
+
+test('cloud repository starts at the session revision and still reads fresh exports', async () => {
+  const { createCloudDataStore } = await import('../frontend/js/repositories/cloud.js');
+  const calls = [];
+  const store = createCloudDataStore({
+    initialSnapshot:{ revision:7, data:{ transactions:[{ id:'original' }] } },
+    request:async (path, options) => {
+      calls.push([path, options?.method || 'GET', options?.body?.revision]);
+      if (!options) return { revision:9, data:{ transactions:[] } };
+      return { revision:8 };
+    },
+  });
+  const records = store.repository('transactions');
+  assert.deepEqual(await records.list(), [{ id:'original' }]);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await store.readBackup(), { transactions:[] });
+  await records.save({ id:'new' });
+  assert.deepEqual(calls, [['/api/data', 'GET', undefined], ['/api/data', 'PUT', 7]]);
+  assert.equal((await records.list()).length, 2);
 });
 
 test('sessions require nonce, same origin, account binding and expire/revoke without cacheable responses', async t => {
